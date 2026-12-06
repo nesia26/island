@@ -32,8 +32,13 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          if ! gradle assembleDebug --stacktrace --console=plain 2>&1 | tee gradle_build.log; then
-            python3 -c 'lines = open("gradle_build.log", errors="replace").read().splitlines(); tail = "\n".join(lines[-60:]); print("::error title=Gradle Build Error::" + tail.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))'
+          if ! gradle assembleDebug --console=plain 2>&1 | tee gradle_build.log; then
+            python3 -c '
+          lines = open("gradle_build.log", errors="replace").read().splitlines()
+          picked = [l for l in lines if l.startswith("e: ") or "FAILURE:" in l or "What went wrong:" in l or "Execution failed" in l or l.startswith("> ")]
+          msg = "\n".join(picked[:25] if picked else lines[-30:])
+          print("::error title=Kotlin Compile Error::" + msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          '
             exit 1
           fi
 
