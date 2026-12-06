@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.hyperpulse.island"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.hyperpulse.island"
