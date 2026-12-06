@@ -21,6 +21,8 @@ class IslandNotificationListenerService : NotificationListenerService() {
         var isConnected: Boolean = false
             private set
 
+        private const val EXTRA_CHRONOMETER_COUNTDOWN = "android.chronometerCountDown"
+
         private val CLOCK_PACKAGES = setOf(
             "com.android.deskclock",
             "com.google.android.deskclock",
@@ -94,7 +96,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
         val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
 
         if ((usesChronometer || isClockPkg) && isOngoing && cfg.enableTimer) {
-            val isCountDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNTDOWN, false)
+            val isCountDown = extras.getBoolean(EXTRA_CHRONOMETER_COUNTDOWN, false)
             val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
             val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
             val label = title.ifBlank { text.ifBlank { "Timer" } }
