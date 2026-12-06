@@ -21,10 +21,7 @@ jobs:
       - name: Set up Android SDK 35
         uses: android-actions/setup-android@v3
         with:
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
+          packages: 'platforms;android-35 build-tools;35.0.0 platform-tools'
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -36,12 +33,7 @@ jobs:
         run: |
           set -o pipefail
           if ! gradle assembleDebug --stacktrace --console=plain 2>&1 | tee gradle_build.log; then
-            python3 -c '
-          lines = open("gradle_build.log", errors="replace").read().splitlines()
-          tail = "\n".join(lines[-50:])
-          esc = tail.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
-          print("::error title=Gradle Build Error::" + esc)
-          '
+            python3 -c 'lines = open("gradle_build.log", errors="replace").read().splitlines(); tail = "\n".join(lines[-60:]); print("::error title=Gradle Build Error::" + tail.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))'
             exit 1
           fi
 
