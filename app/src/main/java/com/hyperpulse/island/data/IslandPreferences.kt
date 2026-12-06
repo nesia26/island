@@ -1,0 +1,136 @@
+package com.hyperpulse.island.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.hyperpulse.island.model.AppFilterPreset
+import com.hyperpulse.island.model.IslandStyleConfig
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+object IslandPreferences {
+    private const val PREFS_NAME = "hyperpulse_island_prefs"
+
+    private const val KEY_OFFSET_X = "offset_x_dp"
+    private const val KEY_OFFSET_Y = "offset_y_dp"
+    private const val KEY_CAMERA_GAP = "camera_gap_dp"
+    private const val KEY_COLLAPSED_HEIGHT = "collapsed_height_dp"
+    private const val KEY_CORNER_RADIUS = "corner_radius_dp"
+    private const val KEY_PILL_OPACITY = "pill_opacity"
+    private const val KEY_SHOW_IDLE_PILL = "show_idle_pill"
+    private const val KEY_ENABLE_DUAL_PILL = "enable_dual_pill"
+    private const val KEY_ENABLE_MUSIC = "enable_music"
+    private const val KEY_ENABLE_TIMER = "enable_timer"
+    private const val KEY_ENABLE_CHARGING = "enable_charging"
+    private const val KEY_KEEP_CHARGING_BADGE = "keep_charging_badge"
+    private const val KEY_ENABLE_CHAT = "enable_chat"
+    private const val KEY_ENABLE_ONGOING = "enable_ongoing"
+    private const val KEY_AUTO_EXPAND_CHAT = "auto_expand_chat"
+    private const val KEY_AUTO_COLLAPSE_SEC = "auto_collapse_sec"
+    private const val KEY_FILTER_CHAT_PACKAGES = "filter_chat_packages"
+    private const val KEY_ALLOWED_CHAT_PACKAGES = "allowed_chat_packages"
+    private const val KEY_CUTOUT_AUTO_CALIBRATED = "cutout_auto_calibrated"
+
+    @Volatile
+    private var prefs: SharedPreferences? = null
+
+    private val _config = MutableStateFlow(IslandStyleConfig())
+    val config: StateFlow<IslandStyleConfig> = _config.asStateFlow()
+
+    val chatPresets: List<AppFilterPreset> = listOf(
+        AppFilterPreset("com.whatsapp", "WhatsApp", "Chat"),
+        AppFilterPreset("com.whatsapp.w4b", "WhatsApp Business", "Chat"),
+        AppFilterPreset("org.telegram.messenger", "Telegram", "Chat"),
+        AppFilterPreset("org.thunderdog.challegram", "Telegram X", "Chat"),
+        AppFilterPreset("com.instagram.android", "Instagram", "Social"),
+        AppFilterPreset("com.facebook.orca", "Messenger", "Chat"),
+        AppFilterPreset("com.discord", "Discord", "Chat"),
+        AppFilterPreset("jp.naver.line.android", "LINE", "Chat"),
+        AppFilterPreset("com.google.android.apps.messaging", "Google Messages", "SMS"),
+        AppFilterPreset("com.android.mms", "Pesan HyperOS", "SMS")
+    )
+
+    fun init(context: Context) {
+        if (prefs != null) return
+        synchronized(this) {
+            if (prefs != null) return
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs = sp
+            _config.value = readFromPrefs(sp)
+        }
+    }
+
+    private fun readFromPrefs(sp: SharedPreferences): IslandStyleConfig {
+        val savedPackages = sp.getStringSet(KEY_ALLOWED_CHAT_PACKAGES, null)
+        return IslandStyleConfig(
+            offsetXdp = sp.getFloat(KEY_OFFSET_X, 0f),
+            offsetYdp = sp.getFloat(KEY_OFFSET_Y, 6f),
+            cameraGapDp = sp.getFloat(KEY_CAMERA_GAP, 36f),
+            collapsedHeightDp = sp.getFloat(KEY_COLLAPSED_HEIGHT, 34f),
+            cornerRadiusDp = sp.getFloat(KEY_CORNER_RADIUS, 22f),
+            pillOpacity = sp.getFloat(KEY_PILL_OPACITY, 0.94f),
+            showIdlePill = sp.getBoolean(KEY_SHOW_IDLE_PILL, false),
+            enableDualPill = sp.getBoolean(KEY_ENABLE_DUAL_PILL, true),
+            enableMusic = sp.getBoolean(KEY_ENABLE_MUSIC, true),
+            enableTimer = sp.getBoolean(KEY_ENABLE_TIMER, true),
+            enableCharging = sp.getBoolean(KEY_ENABLE_CHARGING, true),
+            keepChargingBadge = sp.getBoolean(KEY_KEEP_CHARGING_BADGE, false),
+            enableChat = sp.getBoolean(KEY_ENABLE_CHAT, true),
+            enableOngoing = sp.getBoolean(KEY_ENABLE_ONGOING, true),
+            autoExpandOnChat = sp.getBoolean(KEY_AUTO_EXPAND_CHAT, false),
+            autoCollapseSeconds = sp.getInt(KEY_AUTO_COLLAPSE_SEC, 5),
+            filterChatPackages = sp.getBoolean(KEY_FILTER_CHAT_PACKAGES, true),
+            allowedChatPackages = savedPackages?.toSet() ?: IslandStyleConfig.DEFAULT_CHAT_PACKAGES,
+            cutoutAutoCalibrated = sp.getBoolean(KEY_CUTOUT_AUTO_CALIBRATED, false)
+        )
+    }
+
+    fun update(context: Context, transform: (IslandStyleConfig) -> IslandStyleConfig) {
+        init(context)
+        val updated = transform(_config.value)
+        _config.value = updated
+        prefs?.edit()?.apply {
+            putFloat(KEY_OFFSET_X, updated.offsetXdp)
+            putFloat(KEY_OFFSET_Y, updated.offsetYdp)
+            putFloat(KEY_CAMERA_GAP, updated.cameraGapDp)
+            putFloat(KEY_COLLAPSED_HEIGHT, updated.collapsedHeightDp)
+            putFloat(KEY_CORNER_RADIUS, updated.cornerRadiusDp)
+            putFloat(KEY_PILL_OPACITY, updated.pillOpacity)
+            putBoolean(KEY_SHOW_IDLE_PILL, updated.showIdlePill)
+            putBoolean(KEY_ENABLE_DUAL_PILL, updated.enableDualPill)
+            putBoolean(KEY_ENABLE_MUSIC, updated.enableMusic)
+            putBoolean(KEY_ENABLE_TIMER, updated.enableTimer)
+            putBoolean(KEY_ENABLE_CHARGING, updated.enableCharging)
+            putBoolean(KEY_KEEP_CHARGING_BADGE, updated.keepChargingBadge)
+            putBoolean(KEY_ENABLE_CHAT, updated.enableChat)
+            putBoolean(KEY_ENABLE_ONGOING, updated.enableOngoing)
+            putBoolean(KEY_AUTO_EXPAND_CHAT, updated.autoExpandOnChat)
+            putInt(KEY_AUTO_COLLAPSE_SEC, updated.autoCollapseSeconds)
+            putBoolean(KEY_FILTER_CHAT_PACKAGES, updated.filterChatPackages)
+            putStringSet(KEY_ALLOWED_CHAT_PACKAGES, updated.allowedChatPackages.toSet())
+            putBoolean(KEY_CUTOUT_AUTO_CALIBRATED, updated.cutoutAutoCalibrated)
+            apply()
+        }
+    }
+
+    fun applyCutoutCalibrationIfNeeded(
+        context: Context,
+        offsetXdp: Float,
+        offsetYdp: Float,
+        cameraGapDp: Float,
+        collapsedHeightDp: Float,
+        force: Boolean = false
+    ) {
+        init(context)
+        if (!force && _config.value.cutoutAutoCalibrated) return
+        update(context) { current ->
+            current.copy(
+                offsetXdp = offsetXdp,
+                offsetYdp = offsetYdp,
+                cameraGapDp = cameraGapDp.coerceIn(28f, 64f),
+                collapsedHeightDp = collapsedHeightDp.coerceIn(28f, 44f),
+                cutoutAutoCalibrated = true
+            )
+        }
+    }
+}

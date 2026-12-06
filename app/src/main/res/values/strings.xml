@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HyperPulse Island</string>
+    <string name="accessibility_service_label">HyperPulse Island Overlay</string>
+    <string name="accessibility_service_description">Menampilkan kapsul HyperIsland interaktif di sekitar kamera punch-hole pada bilah status HyperOS 1 (tanpa root). Aplikasi ini tidak membaca konten layar Anda.</string>
+    <string name="notification_listener_label">HyperPulse Island Notifikasi &amp; Media</string>
+</resources>
