@@ -35,9 +35,9 @@ jobs:
           if ! gradle assembleDebug --console=plain 2>&1 | tee gradle_build.log; then
             python3 -c '
           lines = open("gradle_build.log", errors="replace").read().splitlines()
-          picked = [l for l in lines if l.startswith("e: ") or "FAILURE:" in l or "What went wrong:" in l or "Execution failed" in l or l.startswith("> ")]
-          msg = "\n".join(picked[:25] if picked else lines[-30:])
-          print("::error title=Kotlin Compile Error::" + msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          picked = [l for l in lines if l.startswith("e: ") or "Execution failed" in l]
+          msg = "\n".join(picked[:12] if picked else lines[-15:])
+          print("::error title=Kotlin Errors::" + msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
           '
             exit 1
           fi
