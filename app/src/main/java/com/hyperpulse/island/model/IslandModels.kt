@@ -97,9 +97,9 @@ sealed interface IslandActivity {
 
 data class IslandStyleConfig(
     val offsetXdp: Float = 0f,
-    val offsetYdp: Float = 6f,
+    val offsetYdp: Float = 5f,
     val cameraGapDp: Float = 36f,
-    val collapsedHeightDp: Float = 34f,
+    val collapsedHeightDp: Float = 40f,
     val cornerRadiusDp: Float = 22f,
     val pillOpacity: Float = 0.94f,
     val showIdlePill: Boolean = true,

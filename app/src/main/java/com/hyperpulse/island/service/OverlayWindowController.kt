@@ -115,25 +115,20 @@ class OverlayWindowController(
             val metrics = windowManager.currentWindowMetrics
             val cutout = metrics.windowInsets.displayCutout ?: return
             val rect = cutout.boundingRects.firstOrNull() ?: return
-            val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
-            val screenCenterX = metrics.bounds.width() / 2f
-            val cutoutCenterX = (rect.left + rect.right) / 2f
-            val cutoutCenterY = (rect.top + rect.bottom) / 2f
-
-            val targetPillHeightDp = 34f
-            val pillHeightPx = targetPillHeightDp * density
-            val offsetYdp = ((cutoutCenterY - pillHeightPx / 2f) / density).coerceAtLeast(2f)
-            val offsetXdp = ((cutoutCenterX - screenCenterX) / density).let {
-                if (kotlin.math.abs(it) < 2f) 0f else it
-            }
-            val cameraGapDp = (rect.width() / density) + 12f
+            val cal = IslandPreferences.computeCutoutCalibration(
+                cutoutLeftPx = rect.left,
+                cutoutRightPx = rect.right,
+                cutoutBottomPx = rect.bottom,
+                screenWidthPx = metrics.bounds.width(),
+                density = context.resources.displayMetrics.density
+            )
 
             IslandPreferences.applyCutoutCalibrationIfNeeded(
                 context = context,
-                offsetXdp = offsetXdp,
-                offsetYdp = offsetYdp,
-                cameraGapDp = cameraGapDp,
-                collapsedHeightDp = targetPillHeightDp,
+                offsetXdp = cal.offsetXdp,
+                offsetYdp = cal.offsetYdp,
+                cameraGapDp = cal.cameraGapDp,
+                collapsedHeightDp = cal.collapsedHeightDp,
                 force = false
             )
         }

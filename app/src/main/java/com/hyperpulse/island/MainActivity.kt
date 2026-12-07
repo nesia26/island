@@ -86,26 +86,20 @@ class MainActivity : ComponentActivity() {
 
     private fun applyCutoutGeometry(cutout: androidx.core.view.DisplayCutoutCompat, force: Boolean) {
         val rect = cutout.boundingRects.firstOrNull() ?: return
-        val density = resources.displayMetrics.density.coerceAtLeast(1f)
-        val screenWidthPx = windowManager.currentWindowMetrics.bounds.width()
-        val screenCenterX = screenWidthPx / 2f
-        val cutoutCenterX = (rect.left + rect.right) / 2f
-        val cutoutCenterY = (rect.top + rect.bottom) / 2f
-
-        val targetPillHeightDp = 34f
-        val pillHeightPx = targetPillHeightDp * density
-        val offsetYdp = ((cutoutCenterY - pillHeightPx / 2f) / density).coerceAtLeast(2f)
-        val offsetXdp = ((cutoutCenterX - screenCenterX) / density).let {
-            if (abs(it) < 2f) 0f else it
-        }
-        val cameraGapDp = (rect.width() / density) + 12f
+        val cal = IslandPreferences.computeCutoutCalibration(
+            cutoutLeftPx = rect.left,
+            cutoutRightPx = rect.right,
+            cutoutBottomPx = rect.bottom,
+            screenWidthPx = windowManager.currentWindowMetrics.bounds.width(),
+            density = resources.displayMetrics.density
+        )
 
         IslandPreferences.applyCutoutCalibrationIfNeeded(
             context = this,
-            offsetXdp = offsetXdp,
-            offsetYdp = offsetYdp,
-            cameraGapDp = cameraGapDp,
-            collapsedHeightDp = targetPillHeightDp,
+            offsetXdp = cal.offsetXdp,
+            offsetYdp = cal.offsetYdp,
+            cameraGapDp = cal.cameraGapDp,
+            collapsedHeightDp = cal.collapsedHeightDp,
             force = force
         )
     }

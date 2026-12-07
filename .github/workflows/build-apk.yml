@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_USER_HOME: /home/runner/.android
     permissions:
       contents: write
     steps:
@@ -28,8 +30,8 @@ jobs:
       - name: Cache Android Debug Keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: hyperpulse-debug-keystore-v1
+          path: /home/runner/.android/debug.keystore
+          key: hyperpulse-debug-keystore-v2
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -59,8 +61,8 @@ jobs:
       - name: Publish Debug APK Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.7
-          name: HyperPulse Island v1.2.7 (Debug APK)
+          tag_name: v1.2.8
+          name: HyperPulse Island v1.2.8 (Debug APK)
           prerelease: true
           files: app/build/outputs/apk/debug/app-debug.apk
         env:

@@ -421,7 +421,7 @@ private fun HyperOsSetupTab(
         item {
             PermissionStepCard(
                 title = "1. Izin Tampilkan di Atas Aplikasi (Wajib • Aman m-Banking)",
-                description = "Menampilkan Dynamic Island tanpa Aksesibilitas sehingga semua m-Banking bisa dibuka normal. Aktifkan 'Tampilkan di atas aplikasi lain'.",
+                description = "Menampilkan Dynamic Island tanpa Aksesibilitas sehingga semua m-Banking bisa dibuka normal. Catatan: di mode aman ini sentuhan di tepi paling atas diambil Status Bar sistem, jadi ketuk bagian bawah pill untuk membukanya.",
                 granted = permissions.overlayPermissionGranted,
                 icon = Icons.Rounded.Layers,
                 buttonLabel = if (permissions.overlayPermissionGranted) "Sudah Aktif" else "Izinkan Overlay",
@@ -663,7 +663,7 @@ private fun CalibrationTab(
                                     offsetXdp = 0f,
                                     offsetYdp = 6f,
                                     cameraGapDp = 36f,
-                                    collapsedHeightDp = 34f,
+                                    collapsedHeightDp = 40f,
                                     cornerRadiusDp = 22f,
                                     pillOpacity = 0.94f
                                 )
@@ -700,7 +700,7 @@ private fun CalibrationTab(
                         label = "Tinggi Pill",
                         valueText = "${cfg.collapsedHeightDp.roundToInt()} dp",
                         value = cfg.collapsedHeightDp,
-                        range = 28f..44f,
+                        range = 28f..48f,
                         onValueChange = { v -> IslandPreferences.update(context) { it.copy(collapsedHeightDp = v) } }
                     )
                     CalibrationSlider(

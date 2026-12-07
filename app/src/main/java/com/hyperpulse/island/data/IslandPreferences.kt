@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 object IslandPreferences {
     private const val PREFS_NAME = "hyperpulse_island_prefs"
-    private const val CURRENT_SCHEMA_VERSION = 3
+    private const val CURRENT_SCHEMA_VERSION = 4
 
     private const val KEY_SCHEMA_VERSION = "prefs_schema_version"
     private const val KEY_OFFSET_X = "offset_x_dp"
@@ -75,10 +75,17 @@ object IslandPreferences {
                 editor.putBoolean(KEY_KEEP_CHARGING_BADGE, true)
                 changed = true
             }
-            if (schema < CURRENT_SCHEMA_VERSION) {
+            if (schema < 3) {
                 // Enable idle animated-eye pill by default starting v1.2.6
                 editor.putBoolean(KEY_SHOW_IDLE_PILL, true)
                 editor.putBoolean(KEY_SHOW_IDLE_EYES, true)
+                changed = true
+            }
+            if (schema < CURRENT_SCHEMA_VERSION) {
+                // Ensure collapsed capsule extends slightly below StatusBar touch bounds (~36dp)
+                editor.putBoolean(KEY_CUTOUT_AUTO_CALIBRATED, false)
+                editor.putFloat(KEY_OFFSET_Y, 5f)
+                editor.putFloat(KEY_COLLAPSED_HEIGHT, 40f)
                 changed = true
             }
             if (!sp.contains(KEY_SHORTCUT_PACKAGES)) {
@@ -102,9 +109,9 @@ object IslandPreferences {
             .distinct()
         return IslandStyleConfig(
             offsetXdp = sp.getFloat(KEY_OFFSET_X, 0f),
-            offsetYdp = sp.getFloat(KEY_OFFSET_Y, 6f),
+            offsetYdp = sp.getFloat(KEY_OFFSET_Y, 5f),
             cameraGapDp = sp.getFloat(KEY_CAMERA_GAP, 36f),
-            collapsedHeightDp = sp.getFloat(KEY_COLLAPSED_HEIGHT, 34f),
+            collapsedHeightDp = sp.getFloat(KEY_COLLAPSED_HEIGHT, 40f),
             cornerRadiusDp = sp.getFloat(KEY_CORNER_RADIUS, 22f),
             pillOpacity = sp.getFloat(KEY_PILL_OPACITY, 0.94f),
             showIdlePill = sp.getBoolean(KEY_SHOW_IDLE_PILL, true),
@@ -188,6 +195,39 @@ object IslandPreferences {
         }
     }
 
+    data class CutoutCalibration(
+        val offsetXdp: Float,
+        val offsetYdp: Float,
+        val cameraGapDp: Float,
+        val collapsedHeightDp: Float
+    )
+
+    fun computeCutoutCalibration(
+        cutoutLeftPx: Int,
+        cutoutRightPx: Int,
+        cutoutBottomPx: Int,
+        screenWidthPx: Int,
+        density: Float
+    ): CutoutCalibration {
+        val safeDensity = density.coerceAtLeast(1f)
+        val screenCenterX = screenWidthPx / 2f
+        val cutoutCenterX = (cutoutLeftPx + cutoutRightPx) / 2f
+        val offsetXdp = ((cutoutCenterX - screenCenterX) / safeDensity).let {
+            if (kotlin.math.abs(it) < 2f) 0f else it
+        }
+        val cutoutBottomDp = cutoutBottomPx / safeDensity
+        val offsetYdp = (cutoutBottomDp * 0.14f).coerceIn(4f, 8f)
+        // Ensure at least ~10dp of the visible capsule clears StatusBar top touch bounds
+        val collapsedHeightDp = ((cutoutBottomDp + 10f) - offsetYdp).coerceIn(38f, 46f)
+        val cameraGapDp = ((cutoutRightPx - cutoutLeftPx) / safeDensity + 12f).coerceIn(28f, 64f)
+        return CutoutCalibration(
+            offsetXdp = offsetXdp,
+            offsetYdp = offsetYdp,
+            cameraGapDp = cameraGapDp,
+            collapsedHeightDp = collapsedHeightDp
+        )
+    }
+
     fun applyCutoutCalibrationIfNeeded(
         context: Context,
         offsetXdp: Float,
@@ -203,7 +243,7 @@ object IslandPreferences {
                 offsetXdp = offsetXdp,
                 offsetYdp = offsetYdp,
                 cameraGapDp = cameraGapDp.coerceIn(28f, 64f),
-                collapsedHeightDp = collapsedHeightDp.coerceIn(28f, 44f),
+                collapsedHeightDp = collapsedHeightDp.coerceIn(28f, 48f),
                 cutoutAutoCalibrated = true
             )
         }
