@@ -583,13 +583,13 @@ private fun HyperOsSetupTab(
                         Icon(Icons.Rounded.CenterFocusStrong, null, tint = HyperAmber, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Mode Aksesibilitas (Opsional - Khusus Lockscreen)",
+                            text = "Mode Paling Depan (Di Atas Status Bar & Lockscreen)",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
                         )
                     }
                     Text(
-                        text = "Android memblokir overlay standar di layar kunci. Mode Aksesibilitas memungkinkan kapsul muncul di Lockscreen (dengan isi chat disensor otomatis & tombol X), tetapi memicu deteksi di m-Banking. Anda juga bisa menambah tile 'HyperPulse' di Control Center untuk mematikan Aksesibilitas dalam 1 ketukan.",
+                        text = "Pada Android non-root, overlay aman m-Banking berada di lapisan di bawah Status Bar (±36dp teratas). Aktifkan Mode Aksesibilitas jika ingin menaruh overlay paling depan DI ATAS Status Bar (agar seluruh area pill langsung bisa diketuk) dan di Lockscreen. Bisa dimatikan 1 ketukan lewat tombol di bawah atau Quick Tile sebelum membuka m-Banking.",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -602,11 +602,11 @@ private fun HyperOsSetupTab(
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = HyperRose)
                             ) {
-                                Text("Matikan Aksesibilitas", fontSize = 12.sp, color = Color.White)
+                                Text("Matikan Mode Paling Depan", fontSize = 12.sp, color = Color.White)
                             }
                         } else {
                             OutlinedButton(onClick = { PermissionHelper.openAccessibilitySettings(context) }) {
-                                Text("Buka Aksesibilitas (Opsional)", fontSize = 12.sp)
+                                Text("Aktifkan di Paling Depan", fontSize = 12.sp)
                             }
                         }
                     }
@@ -625,6 +625,7 @@ private fun HyperOsSetupTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CalibrationTab(
     cfg: IslandStyleConfig,
@@ -653,9 +654,27 @@ private fun CalibrationTab(
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Button(onClick = onRecalibrateCutout) {
-                            Text("Auto-Deteksi Cutout", fontSize = 12.sp)
+                            Text("Pas di Kamera", fontSize = 12.sp)
+                        }
+                        OutlinedButton(onClick = {
+                            IslandPreferences.update(context) {
+                                it.copy(
+                                    offsetYdp = 37f,
+                                    collapsedHeightDp = 36f
+                                )
+                            }
+                            Toast.makeText(
+                                context,
+                                "Pill ditempatkan tepat di bawah Status Bar agar mudah diketuk",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }) {
+                            Text("Di Bawah Status Bar (Mudah Diklik)", fontSize = 12.sp)
                         }
                         OutlinedButton(onClick = {
                             IslandPreferences.update(context) {
@@ -686,7 +705,7 @@ private fun CalibrationTab(
                         label = "Posisi Vertikal (Y)",
                         valueText = "${cfg.offsetYdp.roundToInt()} dp",
                         value = cfg.offsetYdp,
-                        range = 0f..36f,
+                        range = 0f..48f,
                         onValueChange = { v -> IslandPreferences.update(context) { it.copy(offsetYdp = v) } }
                     )
                     CalibrationSlider(
