@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -47,3 +49,13 @@ jobs:
         with:
           name: HyperPulse-Island-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish Debug APK Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.1.0
+          name: HyperPulse Island v1.1.0 (Debug APK)
+          prerelease: true
+          files: app/build/outputs/apk/debug/app-debug.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
