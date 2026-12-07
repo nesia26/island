@@ -297,7 +297,7 @@ object IslandRepository {
             }
             _uiState.value = current.copy(isExpanded = false, isReplying = false)
             recomputeState()
-        } else if (current.primaryActivity != null) {
+        } else if (current.primaryActivity != null || IslandPreferences.config.value.showIdlePill) {
             _uiState.value = current.copy(isExpanded = true)
         }
     }
@@ -608,8 +608,8 @@ object IslandRepository {
         }
 
         val expanded = when {
-            primary == null -> false
             forceExpanded != null -> forceExpanded
+            primary == null -> current.isExpanded && IslandPreferences.config.value.showIdlePill
             else -> current.isExpanded
         }
 

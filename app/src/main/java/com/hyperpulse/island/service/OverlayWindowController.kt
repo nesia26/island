@@ -246,7 +246,7 @@ class OverlayWindowController(
             is IslandActivity.Charging -> 184f + extraGap
             is IslandActivity.ChatNotification -> 224f + extraGap
             is IslandActivity.OngoingTask -> 192f + extraGap
-            null -> 96f + extraGap
+            null -> 104f + extraGap
         }
 
         val targetW: Int
@@ -270,7 +270,7 @@ class OverlayWindowController(
             WindowMode.EXPANDED -> {
                 container.visibility = View.VISIBLE
                 targetW = (screenWidthPx - dpToPx(20f)).coerceAtLeast(dpToPx(300f))
-                targetH = dpToPx(248f)
+                targetH = dpToPx(276f)
             }
         }
 

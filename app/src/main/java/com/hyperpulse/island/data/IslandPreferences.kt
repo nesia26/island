@@ -4,13 +4,14 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.hyperpulse.island.model.AppFilterPreset
 import com.hyperpulse.island.model.IslandStyleConfig
+import com.hyperpulse.island.system.ShortcutHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 object IslandPreferences {
     private const val PREFS_NAME = "hyperpulse_island_prefs"
-    private const val CURRENT_SCHEMA_VERSION = 2
+    private const val CURRENT_SCHEMA_VERSION = 3
 
     private const val KEY_SCHEMA_VERSION = "prefs_schema_version"
     private const val KEY_OFFSET_X = "offset_x_dp"
@@ -20,6 +21,8 @@ object IslandPreferences {
     private const val KEY_CORNER_RADIUS = "corner_radius_dp"
     private const val KEY_PILL_OPACITY = "pill_opacity"
     private const val KEY_SHOW_IDLE_PILL = "show_idle_pill"
+    private const val KEY_SHOW_IDLE_EYES = "show_idle_eyes"
+    private const val KEY_SHORTCUT_PACKAGES = "shortcut_packages"
     private const val KEY_ENABLE_DUAL_PILL = "enable_dual_pill"
     private const val KEY_ENABLE_MUSIC = "enable_music"
     private const val KEY_ENABLE_TIMER = "enable_timer"
@@ -64,12 +67,27 @@ object IslandPreferences {
             if (prefs != null) return
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
-            if (sp.getInt(KEY_SCHEMA_VERSION, 1) < CURRENT_SCHEMA_VERSION) {
+            val schema = sp.getInt(KEY_SCHEMA_VERSION, 1)
+            val editor = sp.edit()
+            var changed = false
+            if (schema < 2) {
                 // Upgrade existing v1.x installs so persistent charging pill stays active by default
-                sp.edit()
-                    .putBoolean(KEY_KEEP_CHARGING_BADGE, true)
-                    .putInt(KEY_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION)
-                    .apply()
+                editor.putBoolean(KEY_KEEP_CHARGING_BADGE, true)
+                changed = true
+            }
+            if (schema < CURRENT_SCHEMA_VERSION) {
+                // Enable idle animated-eye pill by default starting v1.2.6
+                editor.putBoolean(KEY_SHOW_IDLE_PILL, true)
+                editor.putBoolean(KEY_SHOW_IDLE_EYES, true)
+                changed = true
+            }
+            if (!sp.contains(KEY_SHORTCUT_PACKAGES)) {
+                val defaults = ShortcutHelper.pickDefaultInstalledPackages(context.applicationContext)
+                editor.putString(KEY_SHORTCUT_PACKAGES, defaults.joinToString(","))
+                changed = true
+            }
+            if (changed) {
+                editor.putInt(KEY_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION).apply()
             }
             _config.value = readFromPrefs(sp)
         }
@@ -77,6 +95,11 @@ object IslandPreferences {
 
     private fun readFromPrefs(sp: SharedPreferences): IslandStyleConfig {
         val savedPackages = sp.getStringSet(KEY_ALLOWED_CHAT_PACKAGES, null)
+        val rawShortcuts = sp.getString(KEY_SHORTCUT_PACKAGES, "").orEmpty()
+        val shortcuts = rawShortcuts.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
         return IslandStyleConfig(
             offsetXdp = sp.getFloat(KEY_OFFSET_X, 0f),
             offsetYdp = sp.getFloat(KEY_OFFSET_Y, 6f),
@@ -84,7 +107,9 @@ object IslandPreferences {
             collapsedHeightDp = sp.getFloat(KEY_COLLAPSED_HEIGHT, 34f),
             cornerRadiusDp = sp.getFloat(KEY_CORNER_RADIUS, 22f),
             pillOpacity = sp.getFloat(KEY_PILL_OPACITY, 0.94f),
-            showIdlePill = sp.getBoolean(KEY_SHOW_IDLE_PILL, false),
+            showIdlePill = sp.getBoolean(KEY_SHOW_IDLE_PILL, true),
+            showIdleEyes = sp.getBoolean(KEY_SHOW_IDLE_EYES, true),
+            shortcutPackages = shortcuts,
             enableDualPill = sp.getBoolean(KEY_ENABLE_DUAL_PILL, true),
             enableMusic = sp.getBoolean(KEY_ENABLE_MUSIC, true),
             enableTimer = sp.getBoolean(KEY_ENABLE_TIMER, true),
@@ -119,6 +144,11 @@ object IslandPreferences {
             putFloat(KEY_CORNER_RADIUS, updated.cornerRadiusDp)
             putFloat(KEY_PILL_OPACITY, updated.pillOpacity)
             putBoolean(KEY_SHOW_IDLE_PILL, updated.showIdlePill)
+            putBoolean(KEY_SHOW_IDLE_EYES, updated.showIdleEyes)
+            putString(
+                KEY_SHORTCUT_PACKAGES,
+                updated.shortcutPackages.filter { it.isNotBlank() }.distinct().joinToString(",")
+            )
             putBoolean(KEY_ENABLE_DUAL_PILL, updated.enableDualPill)
             putBoolean(KEY_ENABLE_MUSIC, updated.enableMusic)
             putBoolean(KEY_ENABLE_TIMER, updated.enableTimer)
@@ -138,6 +168,23 @@ object IslandPreferences {
             putStringSet(KEY_ALLOWED_CHAT_PACKAGES, updated.allowedChatPackages.toSet())
             putBoolean(KEY_CUTOUT_AUTO_CALIBRATED, updated.cutoutAutoCalibrated)
             apply()
+        }
+    }
+
+    fun toggleShortcut(context: Context, packageName: String) {
+        update(context) { current ->
+            val next = if (packageName in current.shortcutPackages) {
+                current.shortcutPackages.filterNot { it == packageName }
+            } else {
+                (current.shortcutPackages + packageName).distinct()
+            }
+            current.copy(shortcutPackages = next)
+        }
+    }
+
+    fun removeShortcut(context: Context, packageName: String) {
+        update(context) { current ->
+            current.copy(shortcutPackages = current.shortcutPackages.filterNot { it == packageName })
         }
     }
 

@@ -3,6 +3,7 @@ package com.hyperpulse.island.ui.overlay
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -25,6 +26,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,10 +48,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
@@ -75,7 +85,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -97,7 +109,11 @@ import com.hyperpulse.island.data.IslandRepository
 import com.hyperpulse.island.model.IslandActivity
 import com.hyperpulse.island.model.NotificationActionItem
 import com.hyperpulse.island.system.PermissionHelper
+import com.hyperpulse.island.system.ShortcutAppInfo
+import com.hyperpulse.island.system.ShortcutHelper
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -128,13 +144,20 @@ fun IslandOverlayContent() {
     val expandedWidth = (screenWidthDp - 20.dp).coerceIn(300.dp, 420.dp)
     val extraGap = (cfg.cameraGapDp - 36f).coerceAtLeast(0f).dp
 
+    var isShortcutPickerOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.isExpanded, primary) {
+        if (!ui.isExpanded || primary != null) {
+            isShortcutPickerOpen = false
+        }
+    }
+
     val collapsedWidth = when (primary) {
         is IslandActivity.Media -> 176.dp + extraGap
         is IslandActivity.Timer -> 180.dp + extraGap
         is IslandActivity.Charging -> 184.dp + extraGap
         is IslandActivity.ChatNotification -> 224.dp + extraGap
         is IslandActivity.OngoingTask -> 192.dp + extraGap
-        null -> 96.dp + extraGap
+        null -> 104.dp + extraGap
     }
 
     val expandedHeight = when (primary) {
@@ -146,7 +169,7 @@ fun IslandOverlayContent() {
             if (ui.activities.size > 1) base + 28.dp else base
         }
         is IslandActivity.OngoingTask -> if (ui.activities.size > 1) 168.dp else 138.dp
-        null -> cfg.collapsedHeightDp.dp
+        null -> if (isShortcutPickerOpen) 252.dp else 172.dp
     }
 
     val animWidth by animateDpAsState(
@@ -187,12 +210,18 @@ fun IslandOverlayContent() {
             primary = primary,
             allActivities = ui.activities,
             cameraGap = cfg.cameraGapDp.dp,
+            showIdleEyes = cfg.showIdleEyes,
+            shortcutPackages = cfg.shortcutPackages,
+            isShortcutPickerOpen = isShortcutPickerOpen,
+            onShortcutPickerToggle = { isShortcutPickerOpen = it },
             nowElapsedMs = nowElapsedMs,
             isReplying = ui.isReplying,
             maskLockedChat = maskLockedChat,
             onTapCollapsed = {
                 when (primary) {
-                    null -> Unit
+                    null -> {
+                        IslandRepository.setExpanded(true)
+                    }
                     is IslandActivity.ChatNotification, is IslandActivity.OngoingTask -> {
                         if (!maskLockedChat && cfg.tapNotifOpensDirectly) {
                             val opened = openPrimarySourceApp(context, primary)
@@ -222,7 +251,9 @@ fun IslandOverlayContent() {
             },
             onLongPressCollapsed = {
                 when (primary) {
-                    null -> Unit
+                    null -> {
+                        IslandRepository.setExpanded(true)
+                    }
                     is IslandActivity.ChatNotification, is IslandActivity.OngoingTask -> {
                         if (!maskLockedChat && cfg.tapNotifOpensDirectly) {
                             // Since 1-tap opens app directly, long-press lets user inspect/reply in expanded card
@@ -273,6 +304,10 @@ private fun IslandMainCapsule(
     primary: IslandActivity?,
     allActivities: List<IslandActivity>,
     cameraGap: Dp,
+    showIdleEyes: Boolean,
+    shortcutPackages: List<String>,
+    isShortcutPickerOpen: Boolean,
+    onShortcutPickerToggle: (Boolean) -> Unit,
     nowElapsedMs: Long,
     isReplying: Boolean,
     maskLockedChat: Boolean,
@@ -338,6 +373,7 @@ private fun IslandMainCapsule(
                 CollapsedPillContent(
                     activity = primary,
                     cameraGap = cameraGap,
+                    showIdleEyes = showIdleEyes,
                     nowElapsedMs = nowElapsedMs,
                     accentColor = accentColor,
                     maskLockedChat = maskLockedChat
@@ -346,6 +382,10 @@ private fun IslandMainCapsule(
                 ExpandedCardContent(
                     primary = primary,
                     allActivities = allActivities,
+                    showIdleEyes = showIdleEyes,
+                    shortcutPackages = shortcutPackages,
+                    isShortcutPickerOpen = isShortcutPickerOpen,
+                    onShortcutPickerToggle = onShortcutPickerToggle,
                     nowElapsedMs = nowElapsedMs,
                     accentColor = accentColor,
                     isReplying = isReplying,
@@ -360,10 +400,13 @@ private fun IslandMainCapsule(
 private fun CollapsedPillContent(
     activity: IslandActivity?,
     cameraGap: Dp,
+    showIdleEyes: Boolean,
     nowElapsedMs: Long,
     accentColor: Color,
     maskLockedChat: Boolean
 ) {
+    val eyeMotion = rememberIdleEyeMotion(enabled = activity == null && showIdleEyes)
+
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -374,7 +417,7 @@ private fun CollapsedPillContent(
         // Left wing
         Box(
             modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterStart
+            contentAlignment = if (activity == null) Alignment.Center else Alignment.CenterStart
         ) {
             when (activity) {
                 is IslandActivity.Media -> {
@@ -437,8 +480,11 @@ private fun CollapsedPillContent(
                     }
                 }
                 null -> {
-                    // Clean idle pill with no text label
-                    Spacer(modifier = Modifier.width(12.dp))
+                    if (showIdleEyes) {
+                        IdleEyeCanvas(motion = eyeMotion, size = 16.dp)
+                    } else {
+                        Spacer(modifier = Modifier.width(12.dp))
+                    }
                 }
             }
         }
@@ -449,7 +495,7 @@ private fun CollapsedPillContent(
         // Right wing
         Box(
             modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterEnd
+            contentAlignment = if (activity == null) Alignment.Center else Alignment.CenterEnd
         ) {
             when (activity) {
                 is IslandActivity.Media -> {
@@ -525,8 +571,11 @@ private fun CollapsedPillContent(
                     )
                 }
                 null -> {
-                    // Clean minimal idle pill without "HP" text
-                    Spacer(modifier = Modifier.width(12.dp))
+                    if (showIdleEyes) {
+                        IdleEyeCanvas(motion = eyeMotion, size = 16.dp)
+                    } else {
+                        Spacer(modifier = Modifier.width(12.dp))
+                    }
                 }
             }
         }
@@ -611,12 +660,30 @@ private fun SecondaryMiniBubble(
 private fun ExpandedCardContent(
     primary: IslandActivity?,
     allActivities: List<IslandActivity>,
+    showIdleEyes: Boolean,
+    shortcutPackages: List<String>,
+    isShortcutPickerOpen: Boolean,
+    onShortcutPickerToggle: (Boolean) -> Unit,
     nowElapsedMs: Long,
     accentColor: Color,
     isReplying: Boolean,
     maskLockedChat: Boolean
 ) {
-    if (primary == null) return
+    if (primary == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            ExpandedIdleCard(
+                showIdleEyes = showIdleEyes,
+                shortcutPackages = shortcutPackages,
+                isPickerOpen = isShortcutPickerOpen,
+                onPickerToggle = onShortcutPickerToggle
+            )
+        }
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -954,11 +1021,19 @@ private fun ExpandedChargingCard(charging: IslandActivity.Charging) {
                 )
             }
 
-            IconButton(
-                onClick = { IslandRepository.setExpanded(false) },
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(Icons.Rounded.KeyboardArrowUp, null, tint = Color.White.copy(alpha = 0.7f))
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                IconButton(
+                    onClick = { IslandRepository.dismissPrimary() },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(Icons.Rounded.Close, "Tutup badge baterai", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+                }
+                IconButton(
+                    onClick = { IslandRepository.setExpanded(false) },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, null, tint = Color.White.copy(alpha = 0.7f))
+                }
             }
         }
 
@@ -1569,4 +1644,509 @@ private fun openPrimarySourceApp(context: android.content.Context, primary: Isla
         else -> false
     }
     return attempted && popupAllowed
+}
+
+private data class IdleEyeMotion(
+    val blinkScaleY: Float,
+    val lookX: Float,
+    val lookY: Float
+)
+
+@Composable
+private fun rememberIdleEyeMotion(enabled: Boolean): IdleEyeMotion {
+    val blinkScale = remember { Animatable(1f) }
+    val lookX = remember { Animatable(0f) }
+    val lookY = remember { Animatable(0f) }
+
+    LaunchedEffect(enabled) {
+        if (!enabled) {
+            blinkScale.snapTo(1f)
+            lookX.snapTo(0f)
+            lookY.snapTo(0f)
+            return@LaunchedEffect
+        }
+        var cycle = 0
+        while (true) {
+            when (cycle % 5) {
+                0 -> {
+                    delay(2300L)
+                    blinkScale.animateTo(0.10f, tween(85, easing = FastOutSlowInEasing))
+                    blinkScale.animateTo(1f, tween(115, easing = FastOutSlowInEasing))
+                }
+                1 -> {
+                    delay(1400L)
+                    lookX.animateTo(-1f, tween(260, easing = FastOutSlowInEasing))
+                    delay(850L)
+                    lookX.animateTo(0f, tween(250, easing = FastOutSlowInEasing))
+                }
+                2 -> {
+                    delay(1750L)
+                    blinkScale.animateTo(0.10f, tween(80))
+                    blinkScale.animateTo(1f, tween(95))
+                    delay(110L)
+                    blinkScale.animateTo(0.10f, tween(80))
+                    blinkScale.animateTo(1f, tween(105))
+                }
+                3 -> {
+                    delay(1500L)
+                    coroutineScope {
+                        launch { lookX.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
+                        launch { lookY.animateTo(-0.45f, tween(260, easing = FastOutSlowInEasing)) }
+                    }
+                    delay(900L)
+                    coroutineScope {
+                        launch { lookX.animateTo(0f, tween(250, easing = FastOutSlowInEasing)) }
+                        launch { lookY.animateTo(0f, tween(250, easing = FastOutSlowInEasing)) }
+                    }
+                }
+                else -> {
+                    delay(1900L)
+                    lookY.animateTo(0.5f, tween(240, easing = FastOutSlowInEasing))
+                    delay(680L)
+                    blinkScale.animateTo(0.10f, tween(85))
+                    blinkScale.animateTo(1f, tween(110))
+                    lookY.animateTo(0f, tween(240, easing = FastOutSlowInEasing))
+                }
+            }
+            cycle++
+        }
+    }
+
+    return IdleEyeMotion(
+        blinkScaleY = blinkScale.value,
+        lookX = lookX.value,
+        lookY = lookY.value
+    )
+}
+
+@Composable
+private fun IdleEyeCanvas(
+    motion: IdleEyeMotion,
+    size: Dp = 16.dp,
+    eyeTint: Color = Color(0xFF93E5FF)
+) {
+    Canvas(modifier = Modifier.size(size)) {
+        val scaleY = motion.blinkScaleY.coerceIn(0.12f, 1f)
+        val squashX = 1f + (1f - scaleY) * 0.16f
+        val eyeW = (this.size.width * 0.56f) * squashX
+        val eyeH = (this.size.height * 0.72f) * scaleY
+        val dx = motion.lookX * (this.size.width * 0.16f)
+        val dy = motion.lookY * (this.size.height * 0.13f)
+        val cx = this.size.width / 2f + dx
+        val cy = this.size.height / 2f + dy
+
+        if (scaleY > 0.25f) {
+            drawCircle(
+                color = eyeTint.copy(alpha = 0.22f),
+                radius = (this.size.minDimension * 0.48f),
+                center = Offset(cx, cy)
+            )
+        }
+
+        drawRoundRect(
+            color = eyeTint,
+            topLeft = Offset(cx - eyeW / 2f, cy - eyeH / 2f),
+            size = Size(eyeW, eyeH),
+            cornerRadius = CornerRadius(eyeW / 2f, eyeH / 2f)
+        )
+
+        if (scaleY > 0.45f) {
+            drawCircle(
+                color = Color.White.copy(alpha = 0.92f),
+                radius = (eyeW * 0.17f).coerceAtLeast(1.2f),
+                center = Offset(cx - eyeW * 0.16f, cy - eyeH * 0.20f)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ExpandedIdleCard(
+    showIdleEyes: Boolean,
+    shortcutPackages: List<String>,
+    isPickerOpen: Boolean,
+    onPickerToggle: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val cyan = Color(0xFF38BDF8)
+    val eyeMotion = rememberIdleEyeMotion(enabled = showIdleEyes && !isPickerOpen)
+
+    var isEditMode by remember(isPickerOpen) { mutableStateOf(false) }
+    var resolvedShortcuts by remember { mutableStateOf<List<ShortcutAppInfo>>(emptyList()) }
+    var allInstalledApps by remember { mutableStateOf<List<ShortcutAppInfo>>(emptyList()) }
+    var loadingApps by remember { mutableStateOf(false) }
+
+    LaunchedEffect(shortcutPackages) {
+        resolvedShortcuts = ShortcutHelper.resolveShortcuts(context, shortcutPackages)
+    }
+
+    LaunchedEffect(isPickerOpen) {
+        if (isPickerOpen && allInstalledApps.isEmpty()) {
+            loadingApps = true
+            allInstalledApps = ShortcutHelper.getLaunchableApps(context)
+            loadingApps = false
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (showIdleEyes && !isPickerOpen) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IdleEyeCanvas(motion = eyeMotion, size = 12.dp)
+                            IdleEyeCanvas(motion = eyeMotion, size = 12.dp)
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = null,
+                            tint = cyan,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                Column {
+                    Text(
+                        text = if (isPickerOpen) "Pilih Aplikasi Shortcut" else "Pintasan Cepat",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isPickerOpen) {
+                            "${shortcutPackages.size} aplikasi dipilih"
+                        } else {
+                            "${resolvedShortcuts.size} shortcut • tahan ikon untuk hapus"
+                        },
+                        color = Color.White.copy(alpha = 0.62f),
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isPickerOpen) {
+                    FilledTonalButton(
+                        onClick = { onPickerToggle(false) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = Color(0xFF34D399).copy(alpha = 0.24f),
+                            contentColor = Color(0xFF34D399)
+                        ),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text("Selesai", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    if (resolvedShortcuts.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isEditMode) Color(0xFFF43F5E).copy(alpha = 0.24f)
+                                    else Color.White.copy(alpha = 0.10f)
+                                )
+                                .clickable { isEditMode = !isEditMode }
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isEditMode) Icons.Rounded.Check else Icons.Rounded.Edit,
+                                    contentDescription = null,
+                                    tint = if (isEditMode) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = if (isEditMode) "Selesai" else "Atur",
+                                    color = if (isEditMode) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.85f),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(cyan.copy(alpha = 0.22f))
+                            .border(1.dp, cyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .clickable {
+                                isEditMode = false
+                                onPickerToggle(true)
+                            }
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(Icons.Rounded.Add, null, tint = cyan, modifier = Modifier.size(13.dp))
+                            Text("Shortcut", color = cyan, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = { IslandRepository.setExpanded(false) },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, null, tint = Color.White.copy(alpha = 0.7f))
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        if (isPickerOpen) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (loadingApps) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Memuat aplikasi terpasang...",
+                            color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 12.sp
+                        )
+                    }
+                } else if (allInstalledApps.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Daftar aplikasi belum tersedia",
+                            color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 12.sp
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 4.dp)
+                    ) {
+                        items(allInstalledApps, key = { it.packageName }) { app ->
+                            val selected = app.packageName in shortcutPackages
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        if (selected) cyan.copy(alpha = 0.18f)
+                                        else Color.White.copy(alpha = 0.06f)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) cyan.copy(alpha = 0.65f) else Color.Transparent,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable {
+                                        IslandPreferences.toggleShortcut(context, app.packageName)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                                    ShortcutIconGraphic(app = app, size = 32.dp)
+                                    if (selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .size(14.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF34D399)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = Color.Black,
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = app.label,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
+            ) {
+                items(resolvedShortcuts, key = { it.packageName }) { item ->
+                    Column(
+                        modifier = Modifier
+                            .width(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .combinedClickable(
+                                onClick = {
+                                    if (isEditMode) {
+                                        IslandPreferences.removeShortcut(context, item.packageName)
+                                    } else {
+                                        ShortcutHelper.openShortcutPackage(context, item.packageName)
+                                        IslandRepository.setExpanded(false)
+                                    }
+                                },
+                                onLongClick = { isEditMode = true }
+                            )
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ShortcutIconGraphic(app = item, size = 34.dp)
+                            }
+                            if (isEditMode) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFF43F5E)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Hapus shortcut",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = item.label,
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                item(key = "add_shortcut_tile") {
+                    Column(
+                        modifier = Modifier
+                            .width(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                isEditMode = false
+                                onPickerToggle(true)
+                            }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(cyan.copy(alpha = 0.16f))
+                                .border(1.dp, cyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Add, null, tint = cyan, modifier = Modifier.size(22.dp))
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Tambah",
+                            color = cyan,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShortcutIconGraphic(app: ShortcutAppInfo, size: Dp) {
+    if (app.icon != null) {
+        Image(
+            bitmap = app.icon,
+            contentDescription = app.label,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(10.dp))
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF38BDF8).copy(alpha = 0.24f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = app.label.take(1).uppercase(),
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
 }

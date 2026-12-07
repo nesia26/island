@@ -1,6 +1,7 @@
 package com.hyperpulse.island.ui.dashboard
 
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,10 +24,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -53,9 +56,11 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,10 +69,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hyperpulse.island.data.IslandPreferences
@@ -75,6 +82,8 @@ import com.hyperpulse.island.data.IslandRepository
 import com.hyperpulse.island.model.IslandStyleConfig
 import com.hyperpulse.island.model.PermissionSnapshot
 import com.hyperpulse.island.system.PermissionHelper
+import com.hyperpulse.island.system.ShortcutAppInfo
+import com.hyperpulse.island.system.ShortcutHelper
 import com.hyperpulse.island.ui.theme.HyperAmber
 import com.hyperpulse.island.ui.theme.HyperCyan
 import com.hyperpulse.island.ui.theme.HyperEmerald
@@ -725,10 +734,19 @@ private fun CalibrationTab(
                     )
                     ToggleRow(
                         title = "Tampilkan Pill Minimal saat Idle",
-                        subtitle = "Menampilkan kapsul hitam polos di kamera meski tidak ada aktivitas aktif",
+                        subtitle = "Menampilkan kapsul di kamera saat idle; ketuk pill untuk melebar & buka shortcut",
                         checked = cfg.showIdlePill,
                         onCheckedChange = { checked ->
                             IslandPreferences.update(context) { it.copy(showIdlePill = checked) }
+                            IslandRepository.refreshVisibilityFromConfig()
+                        }
+                    )
+                    ToggleRow(
+                        title = "Animasi Mata di Pill Idle",
+                        subtitle = "Menampilkan animasi sepasang mata berkedip & melirik di sisi kamera saat idle",
+                        checked = cfg.showIdleEyes,
+                        onCheckedChange = { checked ->
+                            IslandPreferences.update(context) { it.copy(showIdleEyes = checked) }
                         }
                     )
                     ToggleRow(
@@ -879,6 +897,10 @@ private fun ModulesAndFilterTab(cfg: IslandStyleConfig) {
         }
 
         item {
+            ShortcutDashboardCard(shortcutPackages = cfg.shortcutPackages)
+        }
+
+        item {
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -908,6 +930,137 @@ private fun ModulesAndFilterTab(cfg: IslandStyleConfig) {
                                     }
                                 },
                                 label = { Text(preset.displayName, fontSize = 12.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = HyperEmerald.copy(alpha = 0.22f)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShortcutDashboardCard(shortcutPackages: List<String>) {
+    val context = LocalContext.current
+    var resolvedShortcuts by remember { mutableStateOf<List<ShortcutAppInfo>>(emptyList()) }
+    var showAppPicker by remember { mutableStateOf(false) }
+    var allApps by remember { mutableStateOf<List<ShortcutAppInfo>>(emptyList()) }
+    var loadingApps by remember { mutableStateOf(false) }
+
+    LaunchedEffect(shortcutPackages) {
+        resolvedShortcuts = ShortcutHelper.resolveShortcuts(context, shortcutPackages)
+    }
+
+    LaunchedEffect(showAppPicker) {
+        if (showAppPicker && allApps.isEmpty()) {
+            loadingApps = true
+            allApps = ShortcutHelper.getLaunchableApps(context)
+            loadingApps = false
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    SectionTitle("Shortcut di Pill Idle")
+                    Text(
+                        text = "Ketuk pill animasi mata di layar untuk membuka & menambah shortcut langsung.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                OutlinedButton(onClick = { showAppPicker = !showAppPicker }) {
+                    Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (showAppPicker) "Tutup" else "Tambah", fontSize = 12.sp)
+                }
+            }
+
+            if (resolvedShortcuts.isEmpty()) {
+                Text(
+                    text = "Belum ada shortcut. Ketuk 'Tambah' atau ketuk pill idle -> '+ Shortcut'.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    resolvedShortcuts.forEach { app ->
+                        FilterChip(
+                            selected = true,
+                            onClick = { IslandPreferences.removeShortcut(context, app.packageName) },
+                            leadingIcon = {
+                                if (app.icon != null) {
+                                    Image(
+                                        bitmap = app.icon,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(18.dp).clip(RoundedCornerShape(5.dp))
+                                    )
+                                }
+                            },
+                            trailingIcon = {
+                                Icon(Icons.Rounded.Close, "Hapus", modifier = Modifier.size(14.dp))
+                            },
+                            label = { Text(app.label, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = HyperCyan.copy(alpha = 0.20f)
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (showAppPicker) {
+                if (loadingApps) {
+                    Text(
+                        text = "Memuat daftar aplikasi...",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        allApps.forEach { app ->
+                            val selected = app.packageName in shortcutPackages
+                            FilterChip(
+                                selected = selected,
+                                onClick = { IslandPreferences.toggleShortcut(context, app.packageName) },
+                                leadingIcon = {
+                                    if (app.icon != null) {
+                                        Image(
+                                            bitmap = app.icon,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(18.dp).clip(RoundedCornerShape(5.dp))
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = app.label,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = HyperEmerald.copy(alpha = 0.22f)
                                 )
