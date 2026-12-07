@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.provider.Settings
-import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -316,15 +315,6 @@ class OverlayWindowController(
 
     private class OverlayRootFrameLayout(context: Context) : FrameLayout(context) {
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-            if (ev.actionMasked == MotionEvent.ACTION_DOWN ||
-                ev.actionMasked == MotionEvent.ACTION_UP ||
-                ev.actionMasked == MotionEvent.ACTION_OUTSIDE
-            ) {
-                Log.d(
-                    "HyperPulseTouch",
-                    "action=${ev.actionMasked} x=${ev.x.toInt()} y=${ev.y.toInt()} expanded=${IslandRepository.uiState.value.isExpanded}"
-                )
-            }
             if (ev.action == MotionEvent.ACTION_OUTSIDE && IslandRepository.uiState.value.isExpanded) {
                 IslandRepository.setExpanded(false)
                 return true

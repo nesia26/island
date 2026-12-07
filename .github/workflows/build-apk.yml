@@ -27,22 +27,40 @@ jobs:
         with:
           packages: 'platforms;android-35 build-tools;35.0.0 platform-tools'
 
-      - name: Cache Android Debug Keystore
+      - name: Cache Android Release Keystore
         uses: actions/cache@v4
         with:
-          path: /home/runner/.android/debug.keystore
-          key: hyperpulse-debug-keystore-v2
+          path: /home/runner/.android/hyperpulse-release.keystore
+          key: hyperpulse-release-keystore-v1
+
+      - name: Ensure Release Keystore Exists
+        shell: bash
+        run: |
+          mkdir -p /home/runner/.android
+          if [ ! -f /home/runner/.android/hyperpulse-release.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore /home/runner/.android/hyperpulse-release.keystore \
+              -alias hyperpulse \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass hyperpulse -keypass hyperpulse \
+              -dname "CN=HyperPulse Island, O=HyperPulse, C=ID"
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
+      - name: Build Release APK
         shell: bash
+        env:
+          CI_RELEASE_KEYSTORE: /home/runner/.android/hyperpulse-release.keystore
+          CI_RELEASE_STORE_PASS: hyperpulse
+          CI_RELEASE_ALIAS: hyperpulse
+          CI_RELEASE_KEY_PASS: hyperpulse
         run: |
           set -o pipefail
-          if ! gradle assembleDebug --console=plain 2>&1 | tee gradle_build.log; then
+          if ! gradle assembleRelease --console=plain 2>&1 | tee gradle_build.log; then
             python3 -c '
           lines = open("gradle_build.log", errors="replace").read().splitlines()
           picked = [l for l in lines if l.startswith("e: ") or "Execution failed" in l]
@@ -52,18 +70,18 @@ jobs:
             exit 1
           fi
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: HyperPulse-Island-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: HyperPulse-Island-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
 
-      - name: Publish Debug APK Release
+      - name: Publish Release APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.1
-          name: HyperPulse Island v1.3.1 (Debug APK)
+          tag_name: v1.4.0
+          name: HyperPulse Island v1.4.0 (Release R8 APK)
           prerelease: true
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: app/build/outputs/apk/release/app-release.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

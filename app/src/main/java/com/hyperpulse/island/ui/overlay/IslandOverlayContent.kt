@@ -2,7 +2,6 @@ package com.hyperpulse.island.ui.overlay
 
 import android.graphics.Bitmap
 import android.os.SystemClock
-import android.util.Log
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -44,6 +43,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -78,6 +78,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -88,6 +89,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -102,11 +105,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -178,19 +183,19 @@ fun IslandOverlayContent() {
         null -> if (isShortcutPickerOpen) 252.dp else 172.dp
     }
 
-    val animWidth by animateDpAsState(
+    val animWidthState = animateDpAsState(
         targetValue = if (ui.isExpanded) expandedWidth else collapsedWidth,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
         label = "islandWidth"
     )
-    val animHeight by animateDpAsState(
+    val animHeightState = animateDpAsState(
         targetValue = if (ui.isExpanded) expandedHeight else cfg.collapsedHeightDp.dp,
-        animationSpec = spring(dampingRatio = 0.88f, stiffness = 310f),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f),
         label = "islandHeight"
     )
-    val animCorner by animateDpAsState(
+    val animCornerState = animateDpAsState(
         targetValue = if (ui.isExpanded) 28.dp else cfg.cornerRadiusDp.dp,
-        animationSpec = spring(dampingRatio = 0.90f, stiffness = 360f),
+        animationSpec = spring(dampingRatio = 0.92f, stiffness = 380f),
         label = "islandCorner"
     )
 
@@ -207,9 +212,11 @@ fun IslandOverlayContent() {
         }
 
         IslandMainCapsule(
-            width = animWidth,
-            height = animHeight,
-            cornerRadius = animCorner,
+            widthState = animWidthState,
+            heightState = animHeightState,
+            cornerRadiusState = animCornerState,
+            expandedWidth = expandedWidth,
+            expandedHeight = expandedHeight,
             accentColor = accentColor,
             pillOpacity = cfg.pillOpacity,
             isExpanded = ui.isExpanded,
@@ -224,7 +231,6 @@ fun IslandOverlayContent() {
             isReplying = ui.isReplying,
             maskLockedChat = maskLockedChat,
             onTapCollapsed = {
-                Log.d("HyperPulseTouch", "onTapCollapsed primary=${primary?.javaClass?.simpleName}")
                 when (primary) {
                     null -> {
                         IslandRepository.setExpanded(true)
@@ -302,9 +308,11 @@ fun IslandOverlayContent() {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IslandMainCapsule(
-    width: Dp,
-    height: Dp,
-    cornerRadius: Dp,
+    widthState: State<Dp>,
+    heightState: State<Dp>,
+    cornerRadiusState: State<Dp>,
+    expandedWidth: Dp,
+    expandedHeight: Dp,
     accentColor: Color,
     pillOpacity: Float,
     isExpanded: Boolean,
@@ -322,17 +330,18 @@ private fun IslandMainCapsule(
     onLongPressCollapsed: () -> Unit,
     onSwipeCollapsed: () -> Unit
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
-    val glassBorder = Brush.linearGradient(
-        colors = listOf(
-            accentColor.copy(alpha = if (isExpanded) 0.58f else 0.42f),
-            Color.White.copy(alpha = 0.16f),
-            accentColor.copy(alpha = 0.24f)
+    val glassBorder = remember(accentColor, isExpanded) {
+        Brush.linearGradient(
+            colors = listOf(
+                accentColor.copy(alpha = if (isExpanded) 0.58f else 0.42f),
+                Color.White.copy(alpha = 0.16f),
+                accentColor.copy(alpha = 0.24f)
+            )
         )
-    )
+    }
 
     var isTouchHeld by remember { mutableStateOf(false) }
-    val pressScale by animateFloatAsState(
+    val pressScaleState = animateFloatAsState(
         targetValue = if (isTouchHeld) (if (isExpanded) 0.985f else 1.055f) else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
         label = "islandPressScale"
@@ -431,39 +440,68 @@ private fun IslandMainCapsule(
     }
 
     Box(
-        modifier = (if (!isExpanded) {
-            Modifier
-                .width(width + 36.dp)
-                .height(height + 26.dp)
-        } else {
-            Modifier
-                .width(width)
-                .height(height)
-        }).then(touchModifier),
+        modifier = Modifier
+            .layout { measurable, _ ->
+                val padW = if (!isExpanded) 36.dp.roundToPx() else 0
+                val padH = if (!isExpanded) 26.dp.roundToPx() else 0
+                val targetW = (widthState.value.roundToPx() + padW).coerceAtLeast(1)
+                val targetH = (heightState.value.roundToPx() + padH).coerceAtLeast(1)
+                val placeable = measurable.measure(Constraints(0, targetW, 0, targetH))
+                layout(targetW, targetH) {
+                    placeable.placeRelative(((targetW - placeable.width) / 2).coerceAtLeast(0), 0)
+                }
+            }
+            .then(touchModifier),
         contentAlignment = Alignment.TopCenter
     ) {
+        val bgAlpha = pillOpacity.coerceIn(0.75f, 1f)
         Box(
             modifier = Modifier
-                .width(width)
-                .height(height)
-                .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
-                    transformOrigin = TransformOrigin(0.5f, 0.25f)
+                .layout { measurable, _ ->
+                    val w = widthState.value.roundToPx().coerceAtLeast(1)
+                    val h = heightState.value.roundToPx().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    layout(w, h) {
+                        placeable.placeRelative(0, 0)
+                    }
                 }
-                .clip(shape)
-                .background(Color(0xFF030508).copy(alpha = pillOpacity.coerceIn(0.75f, 1f)))
-                .border(width = 1.dp, brush = glassBorder, shape = shape),
+                .graphicsLayer {
+                    val s = pressScaleState.value
+                    scaleX = s
+                    scaleY = s
+                    transformOrigin = TransformOrigin(0.5f, 0.2f)
+                    shape = RoundedCornerShape(cornerRadiusState.value.toPx())
+                    clip = true
+                }
+                .drawBehind {
+                    drawRect(Color(0xFF030508).copy(alpha = bgAlpha))
+                }
+                .drawWithContent {
+                    drawContent()
+                    val strokePx = 1.dp.toPx()
+                    val half = strokePx / 2f
+                    val c = cornerRadiusState.value.toPx()
+                    drawRoundRect(
+                        brush = glassBorder,
+                        topLeft = Offset(half, half),
+                        size = Size(
+                            (size.width - strokePx).coerceAtLeast(1f),
+                            (size.height - strokePx).coerceAtLeast(1f)
+                        ),
+                        cornerRadius = CornerRadius(c, c),
+                        style = Stroke(width = strokePx)
+                    )
+                },
             contentAlignment = Alignment.Center
         ) {
             AnimatedContent(
                 targetState = isExpanded,
                 transitionSpec = {
-                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                        scaleIn(initialScale = 0.90f, animationSpec = tween(240, easing = FastOutSlowInEasing)))
+                    (fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.88f, animationSpec = tween(220, easing = FastOutSlowInEasing)))
                         .togetherWith(
-                            fadeOut(tween(110, easing = FastOutSlowInEasing)) +
-                                scaleOut(targetScale = 0.92f, animationSpec = tween(120, easing = FastOutSlowInEasing))
+                            fadeOut(tween(90, easing = FastOutSlowInEasing)) +
+                                scaleOut(targetScale = 0.90f, animationSpec = tween(110, easing = FastOutSlowInEasing))
                         )
                 },
                 label = "islandModeContent"
@@ -478,18 +516,20 @@ private fun IslandMainCapsule(
                         maskLockedChat = maskLockedChat
                     )
                 } else {
-                    ExpandedCardContent(
-                        primary = primary,
-                        allActivities = allActivities,
-                        showIdleEyes = showIdleEyes,
-                        shortcutPackages = shortcutPackages,
-                        isShortcutPickerOpen = isShortcutPickerOpen,
-                        onShortcutPickerToggle = onShortcutPickerToggle,
-                        nowElapsedMs = nowElapsedMs,
-                        accentColor = accentColor,
-                        isReplying = isReplying,
-                        maskLockedChat = maskLockedChat
-                    )
+                    Box(modifier = Modifier.requiredSize(expandedWidth, expandedHeight)) {
+                        ExpandedCardContent(
+                            primary = primary,
+                            allActivities = allActivities,
+                            showIdleEyes = showIdleEyes,
+                            shortcutPackages = shortcutPackages,
+                            isShortcutPickerOpen = isShortcutPickerOpen,
+                            onShortcutPickerToggle = onShortcutPickerToggle,
+                            nowElapsedMs = nowElapsedMs,
+                            accentColor = accentColor,
+                            isReplying = isReplying,
+                            maskLockedChat = maskLockedChat
+                        )
+                    }
                 }
             }
         }
@@ -543,8 +583,9 @@ private fun CollapsedPillContent(
                     if (maskLockedChat && !activity.isCall) {
                         // Lockscreen privacy: never show sender avatar, only app icon or lock badge
                         if (activity.appIcon != null && !activity.appIcon.isRecycled) {
+                            val appImg = remember(activity.appIcon) { activity.appIcon.asImageBitmap() }
                             Image(
-                                bitmap = activity.appIcon.asImageBitmap(),
+                                bitmap = appImg,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.size(20.dp).clip(CircleShape)
@@ -1537,8 +1578,9 @@ private fun AlbumArtThumb(
     corner: Dp = 99.dp
 ) {
     if (bitmap != null && !bitmap.isRecycled) {
+        val img = remember(bitmap) { bitmap.asImageBitmap() }
         Image(
-            bitmap = bitmap.asImageBitmap(),
+            bitmap = img,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -1573,8 +1615,9 @@ private fun ChatAvatarThumb(
 ) {
     val bmp = avatar ?: appIcon
     if (bmp != null && !bmp.isRecycled) {
+        val img = remember(bmp) { bmp.asImageBitmap() }
         Image(
-            bitmap = bmp.asImageBitmap(),
+            bitmap = img,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
