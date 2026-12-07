@@ -98,6 +98,24 @@ object PermissionHelper {
         }
     }
 
+    fun openSystemOverlayAlertSettings(context: Context) {
+        val channelId = "com.android.server.wm.AlertWindowNotification - ${context.packageName}"
+        val channelIntent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, "android")
+            putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (!startSafely(context, channelIntent)) {
+            val appNotifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, "android")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (!startSafely(context, appNotifIntent)) {
+                openAllNotificationsSettings(context)
+            }
+        }
+    }
+
     fun openTetherSettings(context: Context) {
         val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

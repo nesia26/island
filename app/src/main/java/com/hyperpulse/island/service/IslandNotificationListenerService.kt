@@ -25,6 +25,16 @@ class IslandNotificationListenerService : NotificationListenerService() {
         var isConnected: Boolean = false
             private set
 
+        @Volatile
+        private var activeInstance: IslandNotificationListenerService? = null
+
+        private const val ALERT_WINDOW_CHANNEL_PREFIX = "com.android.server.wm.AlertWindowNotification - "
+        private const val SNOOZE_OVERLAY_ALERT_MS = 365L * 24L * 60L * 60L * 1000L
+
+        fun syncOverlayAlertSuppression() {
+            activeInstance?.applyOverlayAlertSuppression()
+        }
+
         private const val EXTRA_CHRONOMETER_COUNTDOWN = "android.chronometerCountDown"
 
         private val CLOCK_PACKAGES = setOf(
@@ -76,6 +86,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         isConnected = true
+        activeInstance = this
         ScreenLockObserver.refresh(this)
         PermissionHelper.ensureActiveOverlayService(this)
         mediaObserver = MediaSessionObserver(
@@ -91,6 +102,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         isConnected = false
+        if (activeInstance === this) activeInstance = null
         mediaObserver?.stop()
         mediaObserver = null
         lastSeenSignatureByKey.clear()
@@ -99,6 +111,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
 
     override fun onDestroy() {
         isConnected = false
+        if (activeInstance === this) activeInstance = null
         mediaObserver?.stop()
         mediaObserver = null
         lastSeenSignatureByKey.clear()
@@ -141,12 +154,45 @@ class IslandNotificationListenerService : NotificationListenerService() {
         }.getOrDefault(false)
     }
 
+    private fun applyOverlayAlertSuppression() {
+        val hide = IslandPreferences.config.value.hideSystemOverlayAlert
+        runCatching {
+            if (hide) {
+                activeNotifications?.forEach { sbn ->
+                    if (isOwnOverlayAlertNotification(sbn)) {
+                        snoozeNotification(sbn.key, SNOOZE_OVERLAY_ALERT_MS)
+                    }
+                }
+            } else {
+                snoozedNotifications?.forEach { sbn ->
+                    if (isOwnOverlayAlertNotification(sbn)) {
+                        snoozeNotification(sbn.key, 50L)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isOwnOverlayAlertNotification(sbn: StatusBarNotification): Boolean {
+        if (sbn.packageName != "android") return false
+        val expected = "$ALERT_WINDOW_CHANNEL_PREFIX$packageName"
+        val channelId = sbn.notification?.channelId.orEmpty()
+        val tag = sbn.tag.orEmpty()
+        return channelId == expected || tag == expected
+    }
+
     private fun parseAndPublish(
         sbn: StatusBarNotification,
         rankingMap: RankingMap?,
         isInitialScan: Boolean
     ) {
         if (sbn.packageName == packageName) return
+        if (isOwnOverlayAlertNotification(sbn)) {
+            if (IslandPreferences.config.value.hideSystemOverlayAlert) {
+                runCatching { snoozeNotification(sbn.key, SNOOZE_OVERLAY_ALERT_MS) }
+            }
+            return
+        }
         val notification = sbn.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 

@@ -35,6 +35,7 @@ object IslandPreferences {
     private const val KEY_HIDE_CHAT_LOCKSCREEN = "hide_chat_lockscreen"
     private const val KEY_PAUSED_MUSIC_TIMEOUT_SEC = "paused_music_timeout_sec"
     private const val KEY_HIDE_SYSTEM_HEADS_UP = "hide_system_heads_up"
+    private const val KEY_HIDE_SYSTEM_OVERLAY_ALERT = "hide_system_overlay_alert"
     private const val KEY_CANCEL_SYSTEM_NOTIF_ON_ISLAND = "cancel_system_notif_on_island"
     private const val KEY_TAP_NOTIF_DIRECTLY = "tap_notif_opens_directly"
     private const val KEY_TAP_MEDIA_DIRECTLY = "tap_media_opens_directly"
@@ -129,6 +130,7 @@ object IslandPreferences {
             hideChatContentOnLockscreen = sp.getBoolean(KEY_HIDE_CHAT_LOCKSCREEN, true),
             pausedMusicTimeoutSeconds = sp.getInt(KEY_PAUSED_MUSIC_TIMEOUT_SEC, 20),
             hideSystemHeadsUp = sp.getBoolean(KEY_HIDE_SYSTEM_HEADS_UP, true),
+            hideSystemOverlayAlert = sp.getBoolean(KEY_HIDE_SYSTEM_OVERLAY_ALERT, true),
             cancelSystemNotifOnIsland = sp.getBoolean(KEY_CANCEL_SYSTEM_NOTIF_ON_ISLAND, false),
             tapNotifOpensDirectly = sp.getBoolean(KEY_TAP_NOTIF_DIRECTLY, true),
             tapMediaOpensDirectly = sp.getBoolean(KEY_TAP_MEDIA_DIRECTLY, false),
@@ -168,6 +170,7 @@ object IslandPreferences {
             putBoolean(KEY_HIDE_CHAT_LOCKSCREEN, updated.hideChatContentOnLockscreen)
             putInt(KEY_PAUSED_MUSIC_TIMEOUT_SEC, updated.pausedMusicTimeoutSeconds)
             putBoolean(KEY_HIDE_SYSTEM_HEADS_UP, updated.hideSystemHeadsUp)
+            putBoolean(KEY_HIDE_SYSTEM_OVERLAY_ALERT, updated.hideSystemOverlayAlert)
             putBoolean(KEY_CANCEL_SYSTEM_NOTIF_ON_ISLAND, updated.cancelSystemNotifOnIsland)
             putBoolean(KEY_TAP_NOTIF_DIRECTLY, updated.tapNotifOpensDirectly)
             putBoolean(KEY_TAP_MEDIA_DIRECTLY, updated.tapMediaOpensDirectly)

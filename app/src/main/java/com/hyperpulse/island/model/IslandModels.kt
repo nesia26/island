@@ -117,6 +117,7 @@ data class IslandStyleConfig(
     val hideChatContentOnLockscreen: Boolean = true,
     val pausedMusicTimeoutSeconds: Int = 20,
     val hideSystemHeadsUp: Boolean = true,
+    val hideSystemOverlayAlert: Boolean = true,
     val cancelSystemNotifOnIsland: Boolean = false,
     val tapNotifOpensDirectly: Boolean = true,
     val tapMediaOpensDirectly: Boolean = false,

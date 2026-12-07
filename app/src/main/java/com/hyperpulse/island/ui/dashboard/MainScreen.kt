@@ -81,6 +81,7 @@ import com.hyperpulse.island.data.IslandPreferences
 import com.hyperpulse.island.data.IslandRepository
 import com.hyperpulse.island.model.IslandStyleConfig
 import com.hyperpulse.island.model.PermissionSnapshot
+import com.hyperpulse.island.service.IslandNotificationListenerService
 import com.hyperpulse.island.system.PermissionHelper
 import com.hyperpulse.island.system.ShortcutAppInfo
 import com.hyperpulse.island.system.ShortcutHelper
@@ -576,6 +577,39 @@ private fun HyperOsSetupTab(
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsOff,
+                            contentDescription = null,
+                            tint = HyperCyan,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "6. Sembunyikan Notif 'Di Atas Aplikasi Lain'",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Text(
+                        text = "Saat Akses Notifikasi aktif, HyperPulse otomatis menyembunyikan peringatan Sistem Android 'HyperPulse Island ditampilkan di atas aplikasi lain'. Untuk mematikannya permanen, ketuk tombol di bawah lalu matikan 'Izinkan notifikasi' pada channel tersebut.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(onClick = { PermissionHelper.openSystemOverlayAlertSettings(context) }) {
+                        Text("Buka Setelan Channel Sistem", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -895,6 +929,15 @@ private fun ModulesAndFilterTab(cfg: IslandStyleConfig) {
                         checked = cfg.hideSystemHeadsUp,
                         onCheckedChange = { checked ->
                             IslandPreferences.update(context) { it.copy(hideSystemHeadsUp = checked) }
+                        }
+                    )
+                    ToggleRow(
+                        title = "Sembunyikan Notif Sistem 'Di Atas Aplikasi Lain'",
+                        subtitle = "Menyembunyikan otomatis peringatan Sistem Android dari panel notifikasi saat Akses Notifikasi aktif",
+                        checked = cfg.hideSystemOverlayAlert,
+                        onCheckedChange = { checked ->
+                            IslandPreferences.update(context) { it.copy(hideSystemOverlayAlert = checked) }
+                            IslandNotificationListenerService.syncOverlayAlertSuppression()
                         }
                     )
                     ToggleRow(
