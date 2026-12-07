@@ -195,9 +195,11 @@ fun IslandOverlayContent() {
                     null -> Unit
                     is IslandActivity.ChatNotification, is IslandActivity.OngoingTask -> {
                         if (!maskLockedChat && cfg.tapNotifOpensDirectly) {
-                            openPrimarySourceApp(context, primary)
-                            if (primary is IslandActivity.ChatNotification && !primary.isCall) {
+                            val opened = openPrimarySourceApp(context, primary)
+                            if (opened && primary is IslandActivity.ChatNotification && !primary.isCall) {
                                 IslandRepository.dismissPrimary()
+                            } else if (!opened) {
+                                IslandRepository.setExpanded(true)
                             }
                         } else {
                             IslandRepository.setExpanded(true)
@@ -205,7 +207,10 @@ fun IslandOverlayContent() {
                     }
                     is IslandActivity.Media, is IslandActivity.Timer -> {
                         if (cfg.tapMediaOpensDirectly) {
-                            openPrimarySourceApp(context, primary)
+                            val opened = openPrimarySourceApp(context, primary)
+                            if (!opened) {
+                                IslandRepository.setExpanded(true)
+                            }
                         } else {
                             IslandRepository.setExpanded(true)
                         }
@@ -667,7 +672,7 @@ private fun ExpandedMediaCard(
                     if (media.isDemo) {
                         IslandRepository.setExpanded(false)
                     } else {
-                        IslandRepository.mediaControlsHandler?.openApp()
+                        openPrimarySourceApp(context, media)
                         IslandRepository.setExpanded(false)
                     }
                 }
@@ -1522,34 +1527,45 @@ private fun triggerActionItem(context: android.content.Context, action: Notifica
     PermissionHelper.sendPendingIntentBalSafe(context, action.pendingIntent)
 }
 
-private fun openPrimarySourceApp(context: android.content.Context, primary: IslandActivity?) {
-    when (primary) {
+private fun openPrimarySourceApp(context: android.content.Context, primary: IslandActivity?): Boolean {
+    if (primary == null) return false
+    val isDemoItem = when (primary) {
+        is IslandActivity.Media -> primary.isDemo
+        is IslandActivity.Timer -> primary.isDemo
+        is IslandActivity.ChatNotification -> primary.isDemo
+        else -> false
+    }
+    if (isDemoItem) return false
+
+    val popupAllowed = PermissionHelper.isMiuiBackgroundPopupAllowed(context)
+    if (!popupAllowed) {
+        PermissionHelper.notifyBackgroundPopupBlocked(context)
+    }
+
+    val attempted = when (primary) {
         is IslandActivity.Media -> {
-            if (!primary.isDemo) {
-                IslandRepository.mediaControlsHandler?.openApp()
-            }
+            (IslandRepository.mediaControlsHandler?.openApp(context) == true) ||
+                PermissionHelper.launchPackage(context, primary.packageName)
         }
         is IslandActivity.Timer -> {
-            if (!PermissionHelper.sendPendingIntentBalSafe(context, primary.contentIntent)) {
+            PermissionHelper.sendPendingIntentBalSafe(context, primary.contentIntent) ||
+                PermissionHelper.launchPackage(context, primary.packageName)
+        }
+        is IslandActivity.ChatNotification -> {
+            PermissionHelper.sendPendingIntentBalSafe(context, primary.contentIntent) ||
+                PermissionHelper.launchPackage(context, primary.packageName)
+        }
+        is IslandActivity.OngoingTask -> {
+            if (PermissionHelper.sendPendingIntentBalSafe(context, primary.contentIntent)) {
+                true
+            } else if (primary.isHotspot) {
+                PermissionHelper.openTetherSettings(context)
+                true
+            } else {
                 PermissionHelper.launchPackage(context, primary.packageName)
             }
         }
-        is IslandActivity.ChatNotification -> {
-            if (!primary.isDemo) {
-                if (!PermissionHelper.sendPendingIntentBalSafe(context, primary.contentIntent)) {
-                    PermissionHelper.launchPackage(context, primary.packageName)
-                }
-            }
-        }
-        is IslandActivity.OngoingTask -> {
-            if (!PermissionHelper.sendPendingIntentBalSafe(context, primary.contentIntent)) {
-                if (primary.isHotspot) {
-                    PermissionHelper.openTetherSettings(context)
-                } else {
-                    PermissionHelper.launchPackage(context, primary.packageName)
-                }
-            }
-        }
-        else -> Unit
+        else -> false
     }
+    return attempted && popupAllowed
 }

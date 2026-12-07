@@ -155,7 +155,8 @@ data class PermissionSnapshot(
     val overlayPermissionGranted: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
     val postNotificationsGranted: Boolean = true,
-    val writeSecureSettingsGranted: Boolean = false
+    val writeSecureSettingsGranted: Boolean = false,
+    val miuiBackgroundPopupAllowed: Boolean = true
 ) {
     val activeOverlayReady: Boolean
         get() = overlayPermissionGranted || accessibilityEnabled

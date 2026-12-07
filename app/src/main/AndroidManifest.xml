@@ -38,6 +38,11 @@
         <package android:name="com.google.android.apps.maps" />
         <package android:name="com.gojek.app" />
         <package android:name="com.grabtaxi.passenger" />
+        <!-- General launcher query so tapping the pill can open any notification or media app -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application

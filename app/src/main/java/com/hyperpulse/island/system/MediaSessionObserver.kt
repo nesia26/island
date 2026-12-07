@@ -69,11 +69,12 @@ class MediaSessionObserver(
             activeController?.transportControls?.seekTo(positionMs.coerceAtLeast(0L))
         }
 
-        override fun openApp() {
-            val ctrl = activeController ?: return
-            if (!PermissionHelper.sendPendingIntentBalSafe(context, ctrl.sessionActivity)) {
-                PermissionHelper.launchPackage(context, ctrl.packageName)
+        override fun openApp(callerContext: Context): Boolean {
+            val ctrl = activeController ?: return false
+            if (PermissionHelper.sendPendingIntentBalSafe(callerContext, ctrl.sessionActivity)) {
+                return true
             }
+            return PermissionHelper.launchPackage(callerContext, ctrl.packageName)
         }
 
         override fun dismissCurrentSession() {

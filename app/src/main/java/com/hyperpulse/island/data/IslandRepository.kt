@@ -43,7 +43,7 @@ object IslandRepository {
         fun next()
         fun previous()
         fun seekTo(positionMs: Long)
-        fun openApp()
+        fun openApp(context: android.content.Context): Boolean
         fun dismissCurrentSession()
     }
 

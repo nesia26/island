@@ -453,6 +453,19 @@ private fun HyperOsSetupTab(
             )
         }
 
+        if (PermissionHelper.isXiaomiDevice()) {
+            item {
+                PermissionStepCard(
+                    title = "3b. Pop-up Latar Belakang (Ketuk Pill Buka App)",
+                    description = "Wajib di HyperOS 1 agar ketuk pill musik/notifikasi bisa membuka app target. Buka Perizinan Lainnya -> aktifkan 'Tampilkan jendela pop-up saat berjalan di latar belakang' (Selalu izinkan).",
+                    granted = permissions.miuiBackgroundPopupAllowed,
+                    icon = Icons.Rounded.Layers,
+                    buttonLabel = if (permissions.miuiBackgroundPopupAllowed) "Sudah Aktif" else "Aktifkan Pop-up Latar Belakang",
+                    onClick = { PermissionHelper.openHyperOsOtherPermissions(context) }
+                )
+            }
+        }
+
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),

@@ -1,7 +1,9 @@
 package com.hyperpulse.island.system
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.ActivityOptions
+import android.app.AppOpsManager
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.ComponentName
@@ -11,8 +13,12 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
 import android.provider.Settings
+import android.widget.Toast
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.hyperpulse.island.model.NotificationActionItem
@@ -31,8 +37,56 @@ object PermissionHelper {
             overlayPermissionGranted = Settings.canDrawOverlays(context),
             batteryOptimizationIgnored = isBatteryOptimizationIgnored(context),
             postNotificationsGranted = isPostNotificationsGranted(context),
-            writeSecureSettingsGranted = SystemHeadsUpManager.hasWriteSecureSettings(context)
+            writeSecureSettingsGranted = SystemHeadsUpManager.hasWriteSecureSettings(context),
+            miuiBackgroundPopupAllowed = isMiuiBackgroundPopupAllowed(context)
         )
+    }
+
+    private var lastPopupWarnMs: Long = 0L
+
+    fun isXiaomiDevice(): Boolean {
+        val m = Build.MANUFACTURER.orEmpty()
+        val b = Build.BRAND.orEmpty()
+        return m.equals("Xiaomi", ignoreCase = true) ||
+            b.equals("Xiaomi", ignoreCase = true) ||
+            b.equals("Redmi", ignoreCase = true) ||
+            b.equals("POCO", ignoreCase = true)
+    }
+
+    @SuppressLint("DiscouragedPrivateApi")
+    fun isMiuiBackgroundPopupAllowed(context: Context): Boolean {
+        if (!isXiaomiDevice()) return true
+        return runCatching {
+            val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+                ?: return true
+            val checkOpNoThrow = AppOpsManager::class.java.getMethod(
+                "checkOpNoThrow",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java
+            )
+            // MIUI/HyperOS hidden op 10021 = OP_BACKGROUND_START_ACTIVITY
+            val mode = checkOpNoThrow.invoke(
+                appOps,
+                10021,
+                Process.myUid(),
+                context.packageName
+            ) as? Int ?: return true
+            mode == AppOpsManager.MODE_ALLOWED
+        }.getOrDefault(true)
+    }
+
+    fun notifyBackgroundPopupBlocked(context: Context) {
+        val now = System.currentTimeMillis()
+        if (now - lastPopupWarnMs < 3500L) return
+        lastPopupWarnMs = now
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(
+                context.applicationContext,
+                "Aktifkan 'Tampilkan jendela pop-up saat berjalan di latar belakang' di Perizinan lainnya (HyperPulse)",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     fun openAllNotificationsSettings(context: Context) {
@@ -209,8 +263,26 @@ object PermissionHelper {
     }
 
     fun launchPackage(context: Context, packageName: String): Boolean {
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (packageName.isBlank()) return false
+        val pm = context.packageManager
+        val launchIntent = pm.getLaunchIntentForPackage(packageName) ?: run {
+            val queryIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                setPackage(packageName)
+            }
+            val resolved = pm.queryIntentActivities(queryIntent, 0).firstOrNull()?.activityInfo
+            if (resolved != null) {
+                Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_LAUNCHER)
+                    setClassName(resolved.packageName, resolved.name)
+                }
+            } else {
+                null
+            }
+        } ?: return false
+        launchIntent.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        )
         return startSafely(context, launchIntent)
     }
 
