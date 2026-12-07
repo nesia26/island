@@ -170,7 +170,7 @@ class OverlayWindowController(
         val cfg = IslandPreferences.config.value
         val params = WindowManager.LayoutParams(
             dpToPx(220f),
-            dpToPx(cfg.collapsedHeightDp + 22f),
+            dpToPx(cfg.collapsedHeightDp + 28f),
             windowType,
             baseFlags(focusable = false, watchOutside = false),
             PixelFormat.TRANSLUCENT
@@ -212,7 +212,7 @@ class OverlayWindowController(
                 if (lastAppliedFocusable != targetFocusable) {
                     applyWindowLayout(container, params, WindowMode.EXPANDED, targetFocusable, xPx, yPx, cfg, ui)
                 }
-                delay(280L)
+                delay(380L)
                 applyWindowLayout(container, params, targetMode, targetFocusable, xPx, yPx, cfg, ui)
             }
             return
@@ -255,13 +255,13 @@ class OverlayWindowController(
             }
             WindowMode.COLLAPSED_SINGLE -> {
                 container.visibility = View.VISIBLE
-                targetW = dpToPx(collapsedWidthDp + 28f).coerceAtMost(screenWidthPx - dpToPx(8f))
-                targetH = dpToPx(cfg.collapsedHeightDp + 22f)
+                targetW = dpToPx(collapsedWidthDp + 36f).coerceAtMost(screenWidthPx - dpToPx(8f))
+                targetH = dpToPx(cfg.collapsedHeightDp + 28f)
             }
             WindowMode.COLLAPSED_DUAL -> {
                 container.visibility = View.VISIBLE
-                targetW = dpToPx(collapsedWidthDp + 112f).coerceAtMost(screenWidthPx - dpToPx(8f))
-                targetH = dpToPx(cfg.collapsedHeightDp + 22f)
+                targetW = dpToPx(collapsedWidthDp + 120f).coerceAtMost(screenWidthPx - dpToPx(8f))
+                targetH = dpToPx(cfg.collapsedHeightDp + 28f)
             }
             WindowMode.EXPANDED -> {
                 container.visibility = View.VISIBLE

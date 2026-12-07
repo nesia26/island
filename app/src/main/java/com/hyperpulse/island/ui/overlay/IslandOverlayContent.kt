@@ -10,6 +10,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -94,8 +95,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -177,17 +180,17 @@ fun IslandOverlayContent() {
 
     val animWidth by animateDpAsState(
         targetValue = if (ui.isExpanded) expandedWidth else collapsedWidth,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f),
         label = "islandWidth"
     )
     val animHeight by animateDpAsState(
         targetValue = if (ui.isExpanded) expandedHeight else cfg.collapsedHeightDp.dp,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 310f),
         label = "islandHeight"
     )
     val animCorner by animateDpAsState(
         targetValue = if (ui.isExpanded) 28.dp else cfg.cornerRadiusDp.dp,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.90f, stiffness = 360f),
         label = "islandCorner"
     )
 
@@ -328,72 +331,101 @@ private fun IslandMainCapsule(
         )
     )
 
-    val touchModifier = Modifier.pointerInput(primary?.id, isExpanded) {
-        val swipeThresholdPx = 34.dp.toPx()
+    var isTouchHeld by remember { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (isTouchHeld) (if (isExpanded) 0.985f else 1.055f) else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        label = "islandPressScale"
+    )
+
+    val touchModifier = Modifier.pointerInput(primary?.id, isExpanded, isShortcutPickerOpen, isReplying) {
+        val horizontalSwipePx = 28.dp.toPx()
+        val pullDownExpandPx = 14.dp.toPx()
+        val flickUpCollapsePx = 18.dp.toPx()
+        val tapMoveLimitPx = 36.dp.toPx()
         val longPressMoveLimitPx = 14.dp.toPx()
-        val longPressTimeoutMs = 460L
+        val longPressTimeoutMs = 430L
 
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+            isTouchHeld = true
             val startX = down.position.x
             val startY = down.position.y
             var maxAbsDx = 0f
             var maxAbsDy = 0f
-            var lastDx = 0f
             var longPressTriggered = false
-            var dragSwiped = false
+            var gestureHandled = false
             val startTime = SystemClock.uptimeMillis()
 
-            while (true) {
-                val remainingWait = if (!isExpanded && !longPressTriggered) {
-                    (longPressTimeoutMs - (SystemClock.uptimeMillis() - startTime)).coerceAtLeast(1L)
-                } else {
-                    Long.MAX_VALUE
-                }
+            try {
+                while (true) {
+                    val remainingWait = if (!isExpanded && !longPressTriggered && !gestureHandled) {
+                        (longPressTimeoutMs - (SystemClock.uptimeMillis() - startTime)).coerceAtLeast(1L)
+                    } else {
+                        Long.MAX_VALUE
+                    }
 
-                val event = if (remainingWait < Long.MAX_VALUE) {
-                    withTimeoutOrNull(remainingWait) {
+                    val event = if (remainingWait < Long.MAX_VALUE) {
+                        withTimeoutOrNull(remainingWait) {
+                            awaitPointerEvent(pass = PointerEventPass.Final)
+                        }
+                    } else {
                         awaitPointerEvent(pass = PointerEventPass.Final)
                     }
-                } else {
-                    awaitPointerEvent(pass = PointerEventPass.Final)
-                }
 
-                if (event == null) {
-                    if (!isExpanded && !longPressTriggered && !down.isConsumed &&
-                        maxAbsDx < longPressMoveLimitPx && maxAbsDy < longPressMoveLimitPx
-                    ) {
-                        longPressTriggered = true
-                        onLongPressCollapsed()
-                    }
-                    continue
-                }
-
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                val dx = change.position.x - startX
-                val dy = change.position.y - startY
-                lastDx = dx
-                if (kotlin.math.abs(dx) > maxAbsDx) maxAbsDx = kotlin.math.abs(dx)
-                if (kotlin.math.abs(dy) > maxAbsDy) maxAbsDy = kotlin.math.abs(dy)
-
-                if (!dragSwiped && maxAbsDx >= swipeThresholdPx && maxAbsDx > maxAbsDy * 1.25f) {
-                    dragSwiped = true
-                }
-
-                if (!change.pressed) {
-                    if (!change.isConsumed && !longPressTriggered) {
-                        if (dragSwiped && kotlin.math.abs(lastDx) >= swipeThresholdPx) {
-                            if (isExpanded) {
-                                IslandRepository.setExpanded(false)
-                            } else {
-                                onSwipeCollapsed()
-                            }
-                        } else if (!isExpanded && maxAbsDx < swipeThresholdPx && maxAbsDy < swipeThresholdPx) {
-                            onTapCollapsed()
+                    if (event == null) {
+                        if (!isExpanded && !longPressTriggered && !gestureHandled && !down.isConsumed &&
+                            maxAbsDx < longPressMoveLimitPx && maxAbsDy < longPressMoveLimitPx
+                        ) {
+                            longPressTriggered = true
+                            onLongPressCollapsed()
                         }
+                        continue
                     }
-                    break
+
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    val dx = change.position.x - startX
+                    val dy = change.position.y - startY
+                    if (kotlin.math.abs(dx) > maxAbsDx) maxAbsDx = kotlin.math.abs(dx)
+                    if (kotlin.math.abs(dy) > maxAbsDy) maxAbsDy = kotlin.math.abs(dy)
+
+                    // Pull-down slightly on collapsed pill immediately blooms it open without waiting for release
+                    if (!isExpanded && !gestureHandled && !change.isConsumed &&
+                        dy >= pullDownExpandPx && dy > kotlin.math.abs(dx) * 1.1f
+                    ) {
+                        gestureHandled = true
+                        onTapCollapsed()
+                    }
+
+                    // Flick-up slightly on expanded card immediately collapses it cleanly
+                    if (isExpanded && !gestureHandled && !change.isConsumed &&
+                        dy <= -flickUpCollapsePx && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.1f
+                    ) {
+                        gestureHandled = true
+                        IslandRepository.setExpanded(false)
+                    }
+
+                    if (!change.pressed) {
+                        if (!change.isConsumed && !longPressTriggered && !gestureHandled) {
+                            if (maxAbsDx >= horizontalSwipePx && maxAbsDx > maxAbsDy * 1.15f) {
+                                if (isExpanded) {
+                                    IslandRepository.setExpanded(false)
+                                } else {
+                                    onSwipeCollapsed()
+                                }
+                            } else if (!isExpanded && maxAbsDx < tapMoveLimitPx && maxAbsDy < tapMoveLimitPx) {
+                                onTapCollapsed()
+                            } else if (isExpanded && !isShortcutPickerOpen && !isReplying &&
+                                maxAbsDx < tapMoveLimitPx && maxAbsDy < tapMoveLimitPx
+                            ) {
+                                IslandRepository.setExpanded(false)
+                            }
+                        }
+                        break
+                    }
                 }
+            } finally {
+                isTouchHeld = false
             }
         }
     }
@@ -401,8 +433,8 @@ private fun IslandMainCapsule(
     Box(
         modifier = (if (!isExpanded) {
             Modifier
-                .width(width + 28.dp)
-                .height(height + 18.dp)
+                .width(width + 36.dp)
+                .height(height + 26.dp)
         } else {
             Modifier
                 .width(width)
@@ -414,6 +446,11 @@ private fun IslandMainCapsule(
             modifier = Modifier
                 .width(width)
                 .height(height)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                    transformOrigin = TransformOrigin(0.5f, 0.25f)
+                }
                 .clip(shape)
                 .background(Color(0xFF030508).copy(alpha = pillOpacity.coerceIn(0.75f, 1f)))
                 .border(width = 1.dp, brush = glassBorder, shape = shape),
@@ -422,8 +459,12 @@ private fun IslandMainCapsule(
             AnimatedContent(
                 targetState = isExpanded,
                 transitionSpec = {
-                    (fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)))
-                        .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.96f, animationSpec = tween(120)))
+                    (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = 0.90f, animationSpec = tween(240, easing = FastOutSlowInEasing)))
+                        .togetherWith(
+                            fadeOut(tween(110, easing = FastOutSlowInEasing)) +
+                                scaleOut(targetScale = 0.92f, animationSpec = tween(120, easing = FastOutSlowInEasing))
+                        )
                 },
                 label = "islandModeContent"
             ) { expanded ->
