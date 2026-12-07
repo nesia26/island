@@ -349,6 +349,7 @@ private fun SimulatorAndTimerTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HyperOsSetupTab(
     permissions: PermissionSnapshot,

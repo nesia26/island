@@ -188,7 +188,10 @@ class MediaSessionObserver(
             return
         }
 
-        val metadata = ctrl.metadata
+        val metadata = ctrl.metadata ?: run {
+            clearIfNotDemo()
+            return
+        }
         val playback = ctrl.playbackState
         val state = playback?.state ?: PlaybackState.STATE_NONE
 
@@ -225,9 +228,12 @@ class MediaSessionObserver(
             }
         }
 
-        val title = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
-            ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-            ?: return clearIfNotDemo()
+        val title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: run {
+                clearIfNotDemo()
+                return
+            }
         val artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
             ?: metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
