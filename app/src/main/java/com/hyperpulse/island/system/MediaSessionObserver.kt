@@ -32,25 +32,17 @@ class MediaSessionObserver(
     private var pausedSinceElapsedMs: Long? = null
     private var lastPausedToken: MediaSession.Token? = null
 
-    private val controllerCallback = object : MediaController.Callback() {
-        override fun onPlaybackStateChanged(state: PlaybackState?) {
-            publishCurrentController()
-        }
+    private data class TrackedSession(
+        val controller: MediaController,
+        val callback: MediaController.Callback,
+        var lastState: Int
+    )
 
-        override fun onMetadataChanged(metadata: MediaMetadata?) {
-            publishCurrentController()
-        }
-
-        override fun onSessionDestroyed() {
-            dismissedToken = null
-            pausedSinceElapsedMs = null
-            refreshActiveSessions()
-        }
-    }
+    private val trackedSessions = LinkedHashMap<MediaSession.Token, TrackedSession>()
 
     private val sessionsChangedListener =
         MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
-            updateController(controllers)
+            syncTrackedControllers(controllers.orEmpty())
         }
 
     private val controlsHandler = object : IslandRepository.MediaControlsHandler {
@@ -110,7 +102,7 @@ class MediaSessionObserver(
         runCatching {
             sessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
         }
-        detachController()
+        clearAllTrackedControllers()
         if (IslandRepository.mediaControlsHandler === controlsHandler) {
             IslandRepository.mediaControlsHandler = null
         }
@@ -118,8 +110,8 @@ class MediaSessionObserver(
 
     fun refreshActiveSessions() {
         runCatching {
-            val list = sessionManager?.getActiveSessions(listenerComponent)
-            updateController(list)
+            val list = sessionManager?.getActiveSessions(listenerComponent).orEmpty()
+            syncTrackedControllers(list)
         }
     }
 
@@ -136,73 +128,134 @@ class MediaSessionObserver(
         val st = currentCtrl?.playbackState?.state ?: PlaybackState.STATE_NONE
         val isActivelyPlaying = st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
 
-        // If the media notification was removed (swiped away or app closed from Recents)
-        // and no media notification remains for that app, immediately clear the island
         if (!hasActiveMediaNotification(packageName) && !isActivelyPlaying) {
             dismissedToken = currentCtrl?.sessionToken
             pausedSinceElapsedMs = null
-            IslandRepository.upsertMedia(null)
+            reconcileBestController()
         } else if (!hasActiveMediaNotification(packageName) && currentCtrl == null) {
             IslandRepository.upsertMedia(null)
         }
     }
 
-    private fun updateController(controllers: List<MediaController>?) {
-        val candidate = selectBestController(controllers.orEmpty())
-        if (candidate?.sessionToken != activeController?.sessionToken) {
-            detachController()
-            activeController = candidate
-            candidate?.registerCallback(controllerCallback, mainHandler)
+    private fun syncTrackedControllers(controllers: List<MediaController>) {
+        val incomingTokens = controllers.map { it.sessionToken }.toSet()
+
+        // Detach controllers that were destroyed or removed from stack
+        val toRemove = trackedSessions.keys.filter { it !in incomingTokens }
+        for (token in toRemove) {
+            trackedSessions.remove(token)?.let { tracked ->
+                runCatching { tracked.controller.unregisterCallback(tracked.callback) }
+            }
+            if (dismissedToken == token) {
+                dismissedToken = null
+            }
         }
-        publishCurrentController()
+
+        // Preserve stack ordering while registering callbacks on ALL active sessions (including YouTube)
+        val reordered = LinkedHashMap<MediaSession.Token, TrackedSession>()
+        for (ctrl in controllers) {
+            val existing = trackedSessions[ctrl.sessionToken]
+            if (existing != null) {
+                reordered[ctrl.sessionToken] = existing
+            } else {
+                val token = ctrl.sessionToken
+                val initialState = ctrl.playbackState?.state ?: PlaybackState.STATE_NONE
+                val cb = object : MediaController.Callback() {
+                    override fun onPlaybackStateChanged(state: PlaybackState?) {
+                        val newState = state?.state ?: PlaybackState.STATE_NONE
+                        val tracked = trackedSessions[token]
+                        val prevState = tracked?.lastState ?: PlaybackState.STATE_NONE
+                        if (tracked != null) {
+                            tracked.lastState = newState
+                        }
+                        val becamePlaying = (newState == PlaybackState.STATE_PLAYING || newState == PlaybackState.STATE_BUFFERING) &&
+                            (prevState != PlaybackState.STATE_PLAYING && prevState != PlaybackState.STATE_BUFFERING)
+                        if (becamePlaying && dismissedToken == token) {
+                            dismissedToken = null
+                        }
+                        reconcileBestController()
+                    }
+
+                    override fun onMetadataChanged(metadata: MediaMetadata?) {
+                        if (dismissedToken == token) {
+                            val st = ctrl.playbackState?.state ?: PlaybackState.STATE_NONE
+                            if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) {
+                                dismissedToken = null
+                            }
+                        }
+                        reconcileBestController()
+                    }
+
+                    override fun onSessionDestroyed() {
+                        trackedSessions.remove(token)
+                        if (dismissedToken == token) dismissedToken = null
+                        if (lastPausedToken == token) {
+                            lastPausedToken = null
+                            pausedSinceElapsedMs = null
+                        }
+                        refreshActiveSessions()
+                    }
+                }
+                ctrl.registerCallback(cb, mainHandler)
+                reordered[token] = TrackedSession(ctrl, cb, initialState)
+            }
+        }
+
+        trackedSessions.clear()
+        trackedSessions.putAll(reordered)
+        reconcileBestController()
     }
 
-    private fun detachController() {
-        runCatching { activeController?.unregisterCallback(controllerCallback) }
+    private fun clearAllTrackedControllers() {
+        trackedSessions.values.forEach { tracked ->
+            runCatching { tracked.controller.unregisterCallback(tracked.callback) }
+        }
+        trackedSessions.clear()
         activeController = null
+    }
+
+    private fun reconcileBestController() {
+        val controllers = trackedSessions.values.map { it.controller }
+        val candidate = selectBestController(controllers)
+        activeController = candidate
+        publishController(candidate)
     }
 
     private fun selectBestController(controllers: List<MediaController>): MediaController? {
         if (controllers.isEmpty()) return null
 
-        val playing = controllers.firstOrNull {
-            val st = it.playbackState?.state
-            st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+        // 1. Prefer any actively playing/buffering controller (handles foreground YouTube without notification)
+        val playing = controllers.firstOrNull { ctrl ->
+            val st = ctrl.playbackState?.state
+            (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING) &&
+                ctrl.sessionToken != dismissedToken
         }
         if (playing != null) return playing
 
+        // 2. Fallback to paused/connecting controller only if it still has an active media notification
         return controllers.firstOrNull { ctrl ->
             val st = ctrl.playbackState?.state
-            val hasTitle = !ctrl.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrBlank()
             val isPausedOrConnecting = st == PlaybackState.STATE_PAUSED || st == PlaybackState.STATE_CONNECTING
+            val hasTitle = !extractTitle(ctrl).isNullOrBlank()
             val notDismissed = ctrl.sessionToken != dismissedToken
             val hasNotif = hasActiveMediaNotification(ctrl.packageName)
-            hasTitle && isPausedOrConnecting && notDismissed && hasNotif
+            isPausedOrConnecting && hasTitle && notDismissed && hasNotif
         }
     }
 
-    private fun publishCurrentController() {
-        val ctrl = activeController
+    private fun publishController(ctrl: MediaController?) {
         if (ctrl == null) {
             clearIfNotDemo()
             return
         }
 
-        val metadata = ctrl.metadata ?: run {
-            clearIfNotDemo()
-            return
-        }
         val playback = ctrl.playbackState
         val state = playback?.state ?: PlaybackState.STATE_NONE
 
-        // Stopped, NONE, or Error immediately clears the Dynamic Island music pill
         if (state == PlaybackState.STATE_NONE ||
             state == PlaybackState.STATE_STOPPED ||
             state == PlaybackState.STATE_ERROR
         ) {
-            if (ctrl.sessionToken == dismissedToken) {
-                dismissedToken = null
-            }
             pausedSinceElapsedMs = null
             clearIfNotDemo()
             return
@@ -210,13 +263,9 @@ class MediaSessionObserver(
 
         val isPlaying = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
         if (isPlaying) {
-            if (ctrl.sessionToken == dismissedToken) {
-                dismissedToken = null
-            }
             pausedSinceElapsedMs = null
             lastPausedToken = null
         } else {
-            // Paused / Connecting: if user closed the app or swiped notification, remove immediately
             if (ctrl.sessionToken == dismissedToken || !hasActiveMediaNotification(ctrl.packageName)) {
                 pausedSinceElapsedMs = null
                 clearIfNotDemo()
@@ -228,24 +277,30 @@ class MediaSessionObserver(
             }
         }
 
-        val title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE)
-            ?: metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-            ?: run {
-                clearIfNotDemo()
-                return
-            }
-        val artist = metadata.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            ?: metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
-            ?: metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
-            ?: resolveAppLabel(ctrl.packageName)
+        val appLabel = resolveAppLabel(ctrl.packageName)
+        val title = extractTitle(ctrl) ?: if (isPlaying) appLabel else {
+            clearIfNotDemo()
+            return
+        }
 
-        val rawArt = metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val metadata = ctrl.metadata
+        val descSubtitle = metadata?.description?.subtitle?.toString()?.trim()?.takeIf { it.isNotBlank() }
+        val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
+            ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.takeIf { it.isNotBlank() }
+            ?: metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)?.takeIf { it.isNotBlank() }
+            ?: descSubtitle
+            ?: appLabel
+
+        val rawArt = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+            ?: metadata?.description?.iconBitmap
         val scaledArt = rawArt?.let { BitmapUtils.scaleBitmapIfNeeded(it, 144) }
-        val accent = BitmapUtils.extractAccentColor(scaledArt, 0xFF38BDF8L)
 
-        val duration = (metadata.getLong(MediaMetadata.METADATA_KEY_DURATION)).coerceAtLeast(0L)
+        val defaultAccent = if (ctrl.packageName == "com.google.android.youtube") 0xFFFF4444L else 0xFF38BDF8L
+        val accent = BitmapUtils.extractAccentColor(scaledArt, defaultAccent)
+
+        val duration = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L)
         val position = (playback?.position ?: 0L).coerceAtLeast(0L)
         val updateElapsed = playback?.lastPositionUpdateTime?.takeIf { it > 0L }
             ?: SystemClock.elapsedRealtime()
@@ -262,7 +317,7 @@ class MediaSessionObserver(
             IslandActivity.Media(
                 id = "media_session",
                 packageName = ctrl.packageName,
-                appName = resolveAppLabel(ctrl.packageName),
+                appName = appLabel,
                 title = title,
                 artist = artist,
                 isPlaying = isPlaying,
@@ -277,6 +332,13 @@ class MediaSessionObserver(
                 isDemo = false
             )
         )
+    }
+
+    private fun extractTitle(ctrl: MediaController): String? {
+        val metadata = ctrl.metadata ?: return null
+        return metadata.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
+            ?: metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.takeIf { it.isNotBlank() }
+            ?: metadata.description?.title?.toString()?.trim()?.takeIf { it.isNotBlank() }
     }
 
     private fun clearIfNotDemo() {
