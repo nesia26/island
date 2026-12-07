@@ -16,6 +16,7 @@ import com.hyperpulse.island.system.BitmapUtils
 import com.hyperpulse.island.system.MediaSessionObserver
 import com.hyperpulse.island.system.PermissionHelper
 import com.hyperpulse.island.system.ScreenLockObserver
+import java.util.concurrent.ConcurrentHashMap
 
 class IslandNotificationListenerService : NotificationListenerService() {
 
@@ -57,6 +58,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
 
     private var mediaObserver: MediaSessionObserver? = null
     private val lastSeenSignatureByKey = HashMap<String, String>()
+    private val selfCanceledKeys = ConcurrentHashMap.newKeySet<String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -92,6 +94,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
         mediaObserver?.stop()
         mediaObserver = null
         lastSeenSignatureByKey.clear()
+        selfCanceledKeys.clear()
     }
 
     override fun onDestroy() {
@@ -99,6 +102,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
         mediaObserver?.stop()
         mediaObserver = null
         lastSeenSignatureByKey.clear()
+        selfCanceledKeys.clear()
         IslandRepository.replyHandler = null
         super.onDestroy()
     }
@@ -110,8 +114,12 @@ class IslandNotificationListenerService : NotificationListenerService() {
         mediaObserver?.refreshActiveSessions()
     }
 
-    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+    override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
         if (sbn == null) return
+        // Ignore removal callbacks caused by our own cancelSystemNotifOnIsland action
+        if (selfCanceledKeys.remove(sbn.key)) {
+            return
+        }
         lastSeenSignatureByKey.remove(sbn.key)
         IslandRepository.removeById("timer_${sbn.key}")
         IslandRepository.removeById("chat_${sbn.key}")
@@ -278,10 +286,13 @@ class IslandNotificationListenerService : NotificationListenerService() {
             isMessaging
 
         if (!allowedByWhitelist) return
-        publishChatOrCall(sbn, notification, extras, isCall = false)
+        val published = publishChatOrCall(sbn, notification, extras, isCall = false)
 
-        if (cfg.cancelSystemNotifOnIsland && isConnected) {
+        if (published && cfg.cancelSystemNotifOnIsland && isConnected) {
+            if (selfCanceledKeys.size > 128) selfCanceledKeys.clear()
+            selfCanceledKeys.add(sbn.key)
             runCatching { cancelNotification(sbn.key) }
+                .onFailure { selfCanceledKeys.remove(sbn.key) }
         }
     }
 
@@ -320,17 +331,17 @@ class IslandNotificationListenerService : NotificationListenerService() {
         notification: Notification,
         extras: Bundle,
         isCall: Boolean
-    ) {
+    ): Boolean {
         val (sender, message) = extractSenderAndMessage(sbn.packageName, extras)
-        if (sender.isBlank() && message.isBlank()) return
+        if (sender.isBlank() && message.isBlank()) return false
 
         val chatId = "chat_${sbn.key}"
         val signature = "${sbn.postTime}_${message.hashCode()}"
 
         if (!isCall) {
-            if (IslandRepository.isChatSignatureDismissed(chatId, signature)) return
+            if (IslandRepository.isChatSignatureDismissed(chatId, signature)) return false
             val onlyAlertOnce = (notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0
-            if (onlyAlertOnce && lastSeenSignatureByKey[sbn.key] == signature) return
+            if (onlyAlertOnce && lastSeenSignatureByKey[sbn.key] == signature) return false
             lastSeenSignatureByKey[sbn.key] = signature
         }
 
@@ -360,6 +371,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
                 isDemo = false
             )
         )
+        return true
     }
 
     private fun extractSenderAndMessage(packageName: String, extras: Bundle): Pair<String, String> {
