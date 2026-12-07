@@ -23,7 +23,9 @@ import com.hyperpulse.island.model.IslandActivity
 import com.hyperpulse.island.model.IslandStyleConfig
 import com.hyperpulse.island.model.IslandUiState
 import com.hyperpulse.island.system.BatteryMonitor
+import com.hyperpulse.island.system.HotspotMonitor
 import com.hyperpulse.island.system.ScreenLockObserver
+import com.hyperpulse.island.system.SystemHeadsUpManager
 import com.hyperpulse.island.ui.overlay.IslandOverlayContent
 import com.hyperpulse.island.ui.theme.HyperPulseTheme
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +51,7 @@ class OverlayWindowController(
     private var composeView: ComposeView? = null
     private var windowParams: WindowManager.LayoutParams? = null
     private var batteryMonitor: BatteryMonitor? = null
+    private var hotspotMonitor: HotspotMonitor? = null
     private var screenLockObserver: ScreenLockObserver? = null
 
     private var collapseWindowResizeJob: Job? = null
@@ -75,11 +78,13 @@ class OverlayWindowController(
         attachOverlayWindow()
 
         batteryMonitor = BatteryMonitor(context).also { it.start() }
+        hotspotMonitor = HotspotMonitor(context).also { it.start() }
         screenLockObserver = ScreenLockObserver(context).also { it.start() }
 
         scope.launch {
             combine(IslandRepository.uiState, IslandPreferences.config) { ui, cfg -> ui to cfg }
                 .collect { (ui, cfg) ->
+                    SystemHeadsUpManager.sync(context, cfg.hideSystemHeadsUp)
                     syncWindowBounds(ui, cfg)
                 }
         }
@@ -89,8 +94,11 @@ class OverlayWindowController(
         collapseWindowResizeJob?.cancel()
         batteryMonitor?.stop()
         batteryMonitor = null
+        hotspotMonitor?.stop()
+        hotspotMonitor = null
         screenLockObserver?.stop()
         screenLockObserver = null
+        SystemHeadsUpManager.restoreIfModified(context)
         scope.cancel()
 
         rootContainer?.let { view ->

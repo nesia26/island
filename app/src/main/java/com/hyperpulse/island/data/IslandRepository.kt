@@ -1,5 +1,6 @@
 package com.hyperpulse.island.data
 
+import android.app.PendingIntent
 import android.os.SystemClock
 import com.hyperpulse.island.model.IslandActivity
 import com.hyperpulse.island.model.IslandUiState
@@ -19,6 +20,10 @@ object IslandRepository {
 
     private val activityMap = LinkedHashMap<String, IslandActivity>()
     private val dismissedChatSignatures = HashMap<String, String>()
+
+    private var hotspotBroadcastActive: Boolean = false
+    private var hotspotNotificationKey: String? = null
+    private var chargingDismissedByUser: Boolean = false
 
     private var expiryTickerJob: Job? = null
     private var chargingSplashJob: Job? = null
@@ -93,11 +98,17 @@ object IslandRepository {
     fun upsertCharging(charging: IslandActivity.Charging, triggerSplash: Boolean) {
         val cfg = IslandPreferences.config.value
         if (!cfg.enableCharging || !charging.isCharging) {
+            chargingDismissedByUser = false
             chargingSplashJob?.cancel()
             activityMap.remove("charging_status")
             recomputeState()
             return
         }
+
+        if (triggerSplash) {
+            chargingDismissedByUser = false
+        }
+        if (chargingDismissedByUser) return
 
         val shouldShow = triggerSplash || cfg.keepChargingBadge
         if (!shouldShow) {
@@ -120,12 +131,77 @@ object IslandRepository {
     @Synchronized
     private fun expireChargingSplash() {
         val existing = activityMap["charging_status"] as? IslandActivity.Charging ?: return
-        if (IslandPreferences.config.value.keepChargingBadge && existing.isCharging) {
+        if (IslandPreferences.config.value.keepChargingBadge && existing.isCharging && !chargingDismissedByUser) {
             activityMap["charging_status"] = existing.copy(showAsSplash = false)
         } else {
             activityMap.remove("charging_status")
         }
         recomputeState()
+    }
+
+    @Synchronized
+    fun setHotspotFromBroadcast(active: Boolean) {
+        hotspotBroadcastActive = active
+        if (!active && hotspotNotificationKey == null) {
+            removeById("system_hotspot")
+            return
+        }
+        if (!active) {
+            // If broadcast explicitly says disabled, clear notification fallback too
+            hotspotNotificationKey = null
+            removeById("system_hotspot")
+            return
+        }
+        if (!IslandPreferences.config.value.enableOngoing) return
+        val existing = activityMap["system_hotspot"] as? IslandActivity.OngoingTask
+        activityMap["system_hotspot"] = existing ?: IslandActivity.OngoingTask(
+            id = "system_hotspot",
+            packageName = "com.android.settings",
+            appName = "Hotspot",
+            title = "Hotspot Portable Aktif",
+            subtitle = "Berbagi koneksi Wi-Fi",
+            progress = 0,
+            maxProgress = 0,
+            indeterminate = false,
+            accentColorArgb = 0xFF38BDF8L,
+            isHotspot = true
+        )
+        recomputeState()
+    }
+
+    @Synchronized
+    fun setHotspotFromNotification(
+        sbnKey: String,
+        active: Boolean,
+        title: String = "Hotspot Portable Aktif",
+        subtitle: String = "Berbagi koneksi Wi-Fi",
+        contentIntent: PendingIntent? = null,
+        actions: List<NotificationActionItem> = emptyList()
+    ) {
+        if (active) {
+            if (!IslandPreferences.config.value.enableOngoing) return
+            hotspotNotificationKey = sbnKey
+            activityMap["system_hotspot"] = IslandActivity.OngoingTask(
+                id = "system_hotspot",
+                packageName = "com.android.settings",
+                appName = "Hotspot",
+                title = title.ifBlank { "Hotspot Portable Aktif" },
+                subtitle = subtitle.ifBlank { "Berbagi koneksi Wi-Fi" },
+                progress = 0,
+                maxProgress = 0,
+                indeterminate = false,
+                accentColorArgb = 0xFF38BDF8L,
+                contentIntent = contentIntent,
+                actions = actions,
+                isHotspot = true
+            )
+            recomputeState()
+        } else if (hotspotNotificationKey == sbnKey) {
+            hotspotNotificationKey = null
+            if (!hotspotBroadcastActive) {
+                removeById("system_hotspot")
+            }
+        }
     }
 
     @Synchronized
@@ -185,6 +261,11 @@ object IslandRepository {
                     mediaControlsHandler?.dismissCurrentSession()
                     removeById(primary.id)
                 }
+            }
+            is IslandActivity.Charging -> {
+                chargingDismissedByUser = true
+                chargingSplashJob?.cancel()
+                removeById(primary.id)
             }
             is IslandActivity.Timer -> {
                 if (primary.isBuiltIn) {
@@ -437,6 +518,7 @@ object IslandRepository {
 
     @Synchronized
     fun triggerDemoCharging() {
+        chargingDismissedByUser = false
         upsertCharging(
             IslandActivity.Charging(
                 levelPercent = 67,
@@ -479,6 +561,16 @@ object IslandRepository {
     }
 
     @Synchronized
+    fun triggerDemoHotspot() {
+        setHotspotFromNotification(
+            sbnKey = "demo_hotspot",
+            active = true,
+            title = "Hotspot Portable Aktif (Demo)",
+            subtitle = "2 perangkat terhubung"
+        )
+    }
+
+    @Synchronized
     fun clearAllDemos() {
         val toRemove = activityMap.values.filter {
             (it is IslandActivity.Media && it.isDemo) ||
@@ -487,6 +579,9 @@ object IslandRepository {
                 (it is IslandActivity.Charging && it.plugTypeLabel.contains("Demo"))
         }.map { it.id }
         toRemove.forEach { removeById(it) }
+        if (hotspotNotificationKey == "demo_hotspot") {
+            setHotspotFromNotification("demo_hotspot", active = false)
+        }
     }
 
     @Synchronized
@@ -537,6 +632,6 @@ object IslandRepository {
         is IslandActivity.Charging -> if (item.showAsSplash) 2 else 6
         is IslandActivity.Timer -> if (!item.isPaused) 3 else 5
         is IslandActivity.Media -> if (item.isPlaying) 4 else 5
-        is IslandActivity.OngoingTask -> 4
+        is IslandActivity.OngoingTask -> if (item.isHotspot) 4 else 4
     }
 }

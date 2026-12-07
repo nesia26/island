@@ -30,8 +30,25 @@ object PermissionHelper {
             notificationListenerEnabled = isNotificationListenerEnabled(context),
             overlayPermissionGranted = Settings.canDrawOverlays(context),
             batteryOptimizationIgnored = isBatteryOptimizationIgnored(context),
-            postNotificationsGranted = isPostNotificationsGranted(context)
+            postNotificationsGranted = isPostNotificationsGranted(context),
+            writeSecureSettingsGranted = SystemHeadsUpManager.hasWriteSecureSettings(context)
         )
+    }
+
+    fun openAllNotificationsSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (!startSafely(context, intent)) {
+            openAppDetailsSettings(context)
+        }
+    }
+
+    fun openTetherSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startSafely(context, intent)
     }
 
     fun isAccessibilityEnabled(context: Context): Boolean {

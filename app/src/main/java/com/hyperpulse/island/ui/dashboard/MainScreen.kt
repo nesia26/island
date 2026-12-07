@@ -1,5 +1,6 @@
 package com.hyperpulse.island.ui.dashboard
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,11 +30,13 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -61,7 +64,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -295,6 +300,9 @@ private fun SimulatorAndTimerTab(
                         DemoActionChip("Tes Chat WA", Icons.Rounded.ChatBubbleOutline, HyperEmerald) {
                             IslandRepository.triggerDemoChat()
                         }
+                        DemoActionChip("Tes Hotspot", Icons.Rounded.WifiTethering, HyperCyan) {
+                            IslandRepository.triggerDemoHotspot()
+                        }
                         DemoActionChip("Timer 1 Menit", Icons.Rounded.Timer, HyperAmber) {
                             IslandRepository.startBuiltInTimer(60, "Timer Fokus")
                         }
@@ -357,6 +365,8 @@ private fun HyperOsSetupTab(
     onRequestPostNotifications: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val grantCmd = "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -473,6 +483,65 @@ private fun HyperOsSetupTab(
                     if (!permissions.postNotificationsGranted) {
                         OutlinedButton(onClick = onRequestPostNotifications) {
                             Text("Izinkan Notifikasi Layanan", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (permissions.writeSecureSettingsGranted) {
+                        HyperEmerald.copy(alpha = 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    }
+                )
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsOff,
+                            contentDescription = null,
+                            tint = if (permissions.writeSecureSettingsGranted) HyperEmerald else HyperCyan,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "5. Sembunyikan Notif Mengambang Bawaan HP",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (permissions.writeSecureSettingsGranted) "OTOMATIS" else "MANUAL/ADB",
+                            color = if (permissions.writeSecureSettingsGranted) HyperEmerald else HyperAmber,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = if (permissions.writeSecureSettingsGranted) {
+                            "Izin WRITE_SECURE_SETTINGS aktif. HyperPulse otomatis menyembunyikan banner heads-up bawaan HP selama Dynamic Island berjalan dan mengembalikannya jika dimatikan."
+                        } else {
+                            "Android 14 melarang aplikasi biasa mematikan banner mengambang (heads-up) aplikasi lain secara langsung. Anda bisa:\n• Mematikan 'Notifikasi mengambang' lewat Setelan Notifikasi HP, ATAU\n• Memberi izin ADB 1x di bawah (tanpa root) agar otomatis disembunyikan saat Island aktif."
+                        },
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { PermissionHelper.openAllNotificationsSettings(context) }) {
+                            Text("Setelan Notifikasi HP", fontSize = 12.sp)
+                        }
+                        if (!permissions.writeSecureSettingsGranted) {
+                            Button(onClick = {
+                                clipboard.setText(AnnotatedString(grantCmd))
+                                Toast.makeText(context, "Perintah ADB disalin", Toast.LENGTH_SHORT).show()
+                            }) {
+                                Text("Salin Perintah ADB 1x", fontSize = 12.sp)
+                            }
                         }
                     }
                 }
@@ -743,12 +812,28 @@ private fun ModulesAndFilterTab(cfg: IslandStyleConfig) {
                         }
                     )
                     ToggleRow(
-                        title = "Tugas Berjalan (Navigasi / Unduhan)",
-                        subtitle = "Progress bar unduhan dan petunjuk navigasi",
+                        title = "Hotspot Portable, Rekam Layar & Tugas Berjalan",
+                        subtitle = "Hotspot, rekam layar/suara, navigasi & unduhan tetap tampil sampai selesai/dimatikan",
                         checked = cfg.enableOngoing,
                         onCheckedChange = { checked ->
                             IslandPreferences.update(context) { it.copy(enableOngoing = checked) }
                             IslandRepository.refreshVisibilityFromConfig()
+                        }
+                    )
+                    ToggleRow(
+                        title = "Sembunyikan Banner Heads-Up Bawaan HP",
+                        subtitle = "Otomatis aktif saat izin ADB WRITE_SECURE_SETTINGS diberikan; kembali normal saat Island mati",
+                        checked = cfg.hideSystemHeadsUp,
+                        onCheckedChange = { checked ->
+                            IslandPreferences.update(context) { it.copy(hideSystemHeadsUp = checked) }
+                        }
+                    )
+                    ToggleRow(
+                        title = "Hapus Notif Asli dari Panel HP",
+                        subtitle = "Menghapus notifikasi chat dari panel sistem setelah masuk ke Island (perhatian: ikut hilang dari laci notif)",
+                        checked = cfg.cancelSystemNotifOnIsland,
+                        onCheckedChange = { checked ->
+                            IslandPreferences.update(context) { it.copy(cancelSystemNotifOnIsland = checked) }
                         }
                     )
                     CalibrationSlider(

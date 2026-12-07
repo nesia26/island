@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 object IslandPreferences {
     private const val PREFS_NAME = "hyperpulse_island_prefs"
+    private const val CURRENT_SCHEMA_VERSION = 2
 
+    private const val KEY_SCHEMA_VERSION = "prefs_schema_version"
     private const val KEY_OFFSET_X = "offset_x_dp"
     private const val KEY_OFFSET_Y = "offset_y_dp"
     private const val KEY_CAMERA_GAP = "camera_gap_dp"
@@ -29,6 +31,8 @@ object IslandPreferences {
     private const val KEY_AUTO_COLLAPSE_SEC = "auto_collapse_sec"
     private const val KEY_HIDE_CHAT_LOCKSCREEN = "hide_chat_lockscreen"
     private const val KEY_PAUSED_MUSIC_TIMEOUT_SEC = "paused_music_timeout_sec"
+    private const val KEY_HIDE_SYSTEM_HEADS_UP = "hide_system_heads_up"
+    private const val KEY_CANCEL_SYSTEM_NOTIF_ON_ISLAND = "cancel_system_notif_on_island"
     private const val KEY_FILTER_CHAT_PACKAGES = "filter_chat_packages"
     private const val KEY_ALLOWED_CHAT_PACKAGES = "allowed_chat_packages"
     private const val KEY_CUTOUT_AUTO_CALIBRATED = "cutout_auto_calibrated"
@@ -58,6 +62,13 @@ object IslandPreferences {
             if (prefs != null) return
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
+            if (sp.getInt(KEY_SCHEMA_VERSION, 1) < CURRENT_SCHEMA_VERSION) {
+                // Upgrade existing v1.x installs so persistent charging pill stays active by default
+                sp.edit()
+                    .putBoolean(KEY_KEEP_CHARGING_BADGE, true)
+                    .putInt(KEY_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION)
+                    .apply()
+            }
             _config.value = readFromPrefs(sp)
         }
     }
@@ -76,13 +87,15 @@ object IslandPreferences {
             enableMusic = sp.getBoolean(KEY_ENABLE_MUSIC, true),
             enableTimer = sp.getBoolean(KEY_ENABLE_TIMER, true),
             enableCharging = sp.getBoolean(KEY_ENABLE_CHARGING, true),
-            keepChargingBadge = sp.getBoolean(KEY_KEEP_CHARGING_BADGE, false),
+            keepChargingBadge = sp.getBoolean(KEY_KEEP_CHARGING_BADGE, true),
             enableChat = sp.getBoolean(KEY_ENABLE_CHAT, true),
             enableOngoing = sp.getBoolean(KEY_ENABLE_ONGOING, true),
             autoExpandOnChat = sp.getBoolean(KEY_AUTO_EXPAND_CHAT, false),
             autoCollapseSeconds = sp.getInt(KEY_AUTO_COLLAPSE_SEC, 5),
             hideChatContentOnLockscreen = sp.getBoolean(KEY_HIDE_CHAT_LOCKSCREEN, true),
             pausedMusicTimeoutSeconds = sp.getInt(KEY_PAUSED_MUSIC_TIMEOUT_SEC, 20),
+            hideSystemHeadsUp = sp.getBoolean(KEY_HIDE_SYSTEM_HEADS_UP, true),
+            cancelSystemNotifOnIsland = sp.getBoolean(KEY_CANCEL_SYSTEM_NOTIF_ON_ISLAND, false),
             filterChatPackages = sp.getBoolean(KEY_FILTER_CHAT_PACKAGES, true),
             allowedChatPackages = savedPackages?.toSet() ?: IslandStyleConfig.DEFAULT_CHAT_PACKAGES,
             cutoutAutoCalibrated = sp.getBoolean(KEY_CUTOUT_AUTO_CALIBRATED, false)
@@ -94,6 +107,7 @@ object IslandPreferences {
         val updated = transform(_config.value)
         _config.value = updated
         prefs?.edit()?.apply {
+            putInt(KEY_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION)
             putFloat(KEY_OFFSET_X, updated.offsetXdp)
             putFloat(KEY_OFFSET_Y, updated.offsetYdp)
             putFloat(KEY_CAMERA_GAP, updated.cameraGapDp)
@@ -112,6 +126,8 @@ object IslandPreferences {
             putInt(KEY_AUTO_COLLAPSE_SEC, updated.autoCollapseSeconds)
             putBoolean(KEY_HIDE_CHAT_LOCKSCREEN, updated.hideChatContentOnLockscreen)
             putInt(KEY_PAUSED_MUSIC_TIMEOUT_SEC, updated.pausedMusicTimeoutSeconds)
+            putBoolean(KEY_HIDE_SYSTEM_HEADS_UP, updated.hideSystemHeadsUp)
+            putBoolean(KEY_CANCEL_SYSTEM_NOTIF_ON_ISLAND, updated.cancelSystemNotifOnIsland)
             putBoolean(KEY_FILTER_CHAT_PACKAGES, updated.filterChatPackages)
             putStringSet(KEY_ALLOWED_CHAT_PACKAGES, updated.allowedChatPackages.toSet())
             putBoolean(KEY_CUTOUT_AUTO_CALIBRATED, updated.cutoutAutoCalibrated)

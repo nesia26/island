@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -379,7 +380,16 @@ private fun CollapsedPillContent(
                     }
                 }
                 is IslandActivity.OngoingTask -> {
-                    AlbumArtThumb(bitmap = activity.icon, accent = accentColor, size = 20.dp)
+                    if (activity.isHotspot) {
+                        Icon(
+                            imageVector = Icons.Rounded.WifiTethering,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        AlbumArtThumb(bitmap = activity.icon, accent = accentColor, size = 20.dp)
+                    }
                 }
                 null -> {
                     // Clean idle pill with no text label
@@ -455,13 +465,13 @@ private fun CollapsedPillContent(
                     }
                 }
                 is IslandActivity.OngoingTask -> {
-                    val pctText = if (activity.maxProgress > 0) {
-                        "${(activity.progress * 100 / activity.maxProgress.coerceAtLeast(1))}%"
-                    } else {
-                        activity.appName
+                    val rightText = when {
+                        activity.isHotspot -> "Hotspot"
+                        activity.maxProgress > 0 -> "${(activity.progress * 100 / activity.maxProgress.coerceAtLeast(1))}%"
+                        else -> activity.appName
                     }
                     Text(
-                        text = pctText,
+                        text = rightText,
                         color = accentColor,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -542,7 +552,11 @@ private fun SecondaryMiniBubble(
                 )
             }
             is IslandActivity.OngoingTask -> {
-                AlbumArtThumb(bitmap = activity.icon, accent = accent, size = sizeDp - 12.dp)
+                if (activity.isHotspot) {
+                    Icon(Icons.Rounded.WifiTethering, null, tint = accent, modifier = Modifier.size(16.dp))
+                } else {
+                    AlbumArtThumb(bitmap = activity.icon, accent = accent, size = sizeDp - 12.dp)
+                }
             }
         }
     }
@@ -1136,7 +1150,19 @@ private fun ExpandedOngoingCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AlbumArtThumb(bitmap = task.icon, accent = accent, size = 40.dp, corner = 12.dp)
+            if (task.isHotspot) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accent.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.WifiTethering, null, tint = accent, modifier = Modifier.size(22.dp))
+                }
+            } else {
+                AlbumArtThumb(bitmap = task.icon, accent = accent, size = 40.dp, corner = 12.dp)
+            }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1189,11 +1215,29 @@ private fun ExpandedOngoingCard(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            task.actions.take(2).forEach { act ->
+                FilledTonalButton(
+                    onClick = { triggerActionItem(context, act) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = Color.White.copy(alpha = 0.12f),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text(act.title, fontSize = 11.sp, maxLines = 1)
+                }
+            }
             FilledTonalButton(
                 onClick = {
-                    openPrimarySourceApp(context, task)
+                    if (task.isHotspot && task.contentIntent == null) {
+                        PermissionHelper.openTetherSettings(context)
+                    } else {
+                        openPrimarySourceApp(context, task)
+                    }
                     IslandRepository.setExpanded(false)
                 },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -1203,7 +1247,7 @@ private fun ExpandedOngoingCard(
                 ),
                 modifier = Modifier.height(32.dp)
             ) {
-                Text("Buka ${task.appName}", fontSize = 12.sp, maxLines = 1)
+                Text(if (task.isHotspot) "Setelan Hotspot" else "Buka ${task.appName}", fontSize = 12.sp, maxLines = 1)
             }
         }
     }
@@ -1226,7 +1270,7 @@ private fun MultiActivitySwitcher(
                 is IslandActivity.Timer -> "Timer"
                 is IslandActivity.Charging -> "Baterai"
                 is IslandActivity.ChatNotification -> if (act.isCall) "Panggilan" else "Chat"
-                is IslandActivity.OngoingTask -> act.appName.take(8)
+                is IslandActivity.OngoingTask -> if (act.isHotspot) "Hotspot" else act.appName.take(8)
             }
             val accent = resolveAccentColor(act)
             Box(

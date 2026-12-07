@@ -10,6 +10,7 @@ import android.service.notification.StatusBarNotification
 import com.hyperpulse.island.data.IslandPreferences
 import com.hyperpulse.island.data.IslandRepository
 import com.hyperpulse.island.model.IslandActivity
+import com.hyperpulse.island.model.IslandStyleConfig
 import com.hyperpulse.island.model.NotificationActionItem
 import com.hyperpulse.island.system.BitmapUtils
 import com.hyperpulse.island.system.MediaSessionObserver
@@ -29,6 +30,21 @@ class IslandNotificationListenerService : NotificationListenerService() {
             "com.android.deskclock",
             "com.google.android.deskclock",
             "com.miui.clock"
+        )
+
+        private val SYSTEM_ONGOING_PACKAGES = setOf(
+            "android",
+            "com.android.systemui",
+            "com.android.settings",
+            "com.android.networkstack.tethering",
+            "com.xiaomi.tethering",
+            "com.miui.screenrecorder",
+            "com.android.soundrecorder",
+            "com.miui.soundrecorder",
+            "com.milink.service",
+            "com.xiaomi.mirror",
+            "com.android.providers.downloads",
+            "com.google.android.apps.maps"
         )
     }
 
@@ -93,6 +109,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
         IslandRepository.removeById("timer_${sbn.key}")
         IslandRepository.removeById("chat_${sbn.key}")
         IslandRepository.removeById("task_${sbn.key}")
+        IslandRepository.setHotspotFromNotification(sbn.key, active = false)
         mediaObserver?.onNotificationRemoved(sbn.packageName)
         mediaObserver?.refreshActiveSessions()
     }
@@ -121,7 +138,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
         val extras = notification.extras ?: Bundle.EMPTY
         val cfg = IslandPreferences.config.value
 
-        // 1. Timer / Stopwatch detection (Clock apps or chronometer ongoing alerts)
+        // 1. Timer / Stopwatch detection (stays active until stopped/removed)
         val usesChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
         val isClockPkg = sbn.packageName in CLOCK_PACKAGES
         val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
@@ -166,45 +183,79 @@ class IslandNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // 4. Ongoing Navigation or active Download Progress
-        val maxProgress = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
-        val progress = extras.getInt(Notification.EXTRA_PROGRESS, 0)
-        val indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
-        val isNav = notification.category == Notification.CATEGORY_NAVIGATION
-        val activeProgress = maxProgress > 0 && progress in 0 until maxProgress
-        if (isOngoing && (isNav || activeProgress) && cfg.enableOngoing) {
-            val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-                .ifBlank { resolveAppName(sbn.packageName) }
-            val subtitle = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-            val iconBmp = BitmapUtils.iconToBitmap(this, notification.getLargeIcon() ?: notification.smallIcon, 96)
-            val accent = BitmapUtils.extractAccentColor(iconBmp, 0xFF60A5FAL)
-            IslandRepository.upsertOngoingTask(
-                IslandActivity.OngoingTask(
-                    id = "task_${sbn.key}",
-                    packageName = sbn.packageName,
-                    appName = resolveAppName(sbn.packageName),
-                    title = title,
-                    subtitle = subtitle,
-                    progress = progress,
-                    maxProgress = maxProgress,
-                    indeterminate = indeterminate,
-                    icon = iconBmp,
-                    accentColorArgb = accent,
+        // 4. Hotspot Portable & Meaningful Ongoing Activities (stay until ended!)
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val subtitle = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val combinedLower = "$title $subtitle".lowercase()
+
+        if (isOngoing && cfg.enableOngoing) {
+            if (isHotspotNotification(sbn.packageName, combinedLower)) {
+                IslandRepository.setHotspotFromNotification(
+                    sbnKey = sbn.key,
+                    active = true,
+                    title = title.ifBlank { "Hotspot Portable Aktif" },
+                    subtitle = subtitle.ifBlank { "Berbagi koneksi Wi-Fi" },
                     contentIntent = notification.contentIntent,
                     actions = extractActions(notification).filter { it.remoteInputs.isEmpty() }.take(2)
                 )
-            )
-            return
-        } else if (maxProgress > 0 && progress >= maxProgress) {
-            IslandRepository.removeById("task_${sbn.key}")
+                return
+            }
+
+            if (isSystemNoiseOngoing(sbn.packageName, combinedLower, notification.category)) {
+                return
+            }
+
+            val maxProgress = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+            val progress = extras.getInt(Notification.EXTRA_PROGRESS, 0)
+            val indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+
+            if (maxProgress > 0 && progress >= maxProgress) {
+                IslandRepository.removeById("task_${sbn.key}")
+                return
+            }
+
+            val isKnownOngoingApp = sbn.packageName in SYSTEM_ONGOING_PACKAGES ||
+                notification.category == Notification.CATEGORY_NAVIGATION ||
+                notification.category == Notification.CATEGORY_PROGRESS ||
+                notification.category == Notification.CATEGORY_TRANSPORT ||
+                combinedLower.contains("rekam") ||
+                combinedLower.contains("record") ||
+                combinedLower.contains("vpn") ||
+                combinedLower.contains("cast") ||
+                combinedLower.contains("proyeksi")
+
+            val activeProgress = maxProgress > 0 && progress in 0 until maxProgress
+            val isChatBgSync = sbn.packageName in IslandStyleConfig.DEFAULT_CHAT_PACKAGES && !activeProgress
+
+            if (!isChatBgSync && (isKnownOngoingApp || activeProgress || indeterminate)) {
+                val iconBmp = BitmapUtils.iconToBitmap(this, notification.getLargeIcon() ?: notification.smallIcon, 96)
+                val accent = BitmapUtils.extractAccentColor(iconBmp, 0xFF60A5FAL)
+                IslandRepository.upsertOngoingTask(
+                    IslandActivity.OngoingTask(
+                        id = "task_${sbn.key}",
+                        packageName = sbn.packageName,
+                        appName = resolveAppName(sbn.packageName),
+                        title = title.ifBlank { resolveAppName(sbn.packageName) },
+                        subtitle = subtitle,
+                        progress = progress,
+                        maxProgress = maxProgress,
+                        indeterminate = indeterminate,
+                        icon = iconBmp,
+                        accentColorArgb = accent,
+                        contentIntent = notification.contentIntent,
+                        actions = extractActions(notification).filter { it.remoteInputs.isEmpty() }.take(2),
+                        isHotspot = false
+                    )
+                )
+                return
+            }
         }
 
-        // 5. Chat & Important Notifications
+        // 5. Chat & Important Notifications (temporary auto-dismissing heads-up)
         if (isInitialScan) return
         if (!cfg.enableChat) return
         if (isOngoing) return
 
-        // Skip silent low-importance notifications
         if (rankingMap != null) {
             val ranking = Ranking()
             if (rankingMap.getRanking(sbn.key, ranking) && ranking.importance < NotificationManager.IMPORTANCE_DEFAULT) {
@@ -220,6 +271,40 @@ class IslandNotificationListenerService : NotificationListenerService() {
 
         if (!allowedByWhitelist) return
         publishChatOrCall(sbn, notification, extras, isCall = false)
+
+        if (cfg.cancelSystemNotifOnIsland && isConnected) {
+            runCatching { cancelNotification(sbn.key) }
+        }
+    }
+
+    private fun isHotspotNotification(pkg: String, combinedLower: String): Boolean {
+        val fromSystem = pkg == "android" || pkg == "com.android.systemui" ||
+            pkg == "com.android.settings" || pkg.contains("tethering") || pkg.contains("wifi")
+        if (!fromSystem) return false
+        return combinedLower.contains("hotspot") ||
+            combinedLower.contains("tethering") ||
+            combinedLower.contains("penambatan") ||
+            combinedLower.contains("berbagi koneksi")
+    }
+
+    private fun isSystemNoiseOngoing(pkg: String, combinedLower: String, category: String?): Boolean {
+        // BatteryMonitor already handles charging/USB power status cleanly
+        if ((pkg == "android" || pkg == "com.android.systemui" || pkg == "com.android.settings") &&
+            (combinedLower.contains("charging this device") ||
+                combinedLower.contains("mengisi daya perangkat") ||
+                combinedLower.contains("usb debugging") ||
+                combinedLower.contains("debug usb") ||
+                combinedLower.contains("berjalan di latar belakang") ||
+                combinedLower.contains("running in the background") ||
+                combinedLower.contains("displaying over other apps") ||
+                combinedLower.contains("menampilkan di atas aplikasi lain"))
+        ) {
+            return true
+        }
+        if (category == Notification.CATEGORY_SERVICE && (pkg == "android" || pkg == "com.android.systemui")) {
+            return true
+        }
+        return false
     }
 
     private fun publishChatOrCall(

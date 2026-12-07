@@ -90,7 +90,8 @@ sealed interface IslandActivity {
         val icon: Bitmap? = null,
         val accentColorArgb: Long = 0xFF60A5FAL,
         val contentIntent: PendingIntent? = null,
-        val actions: List<NotificationActionItem> = emptyList()
+        val actions: List<NotificationActionItem> = emptyList(),
+        val isHotspot: Boolean = false
     ) : IslandActivity
 }
 
@@ -106,13 +107,15 @@ data class IslandStyleConfig(
     val enableMusic: Boolean = true,
     val enableTimer: Boolean = true,
     val enableCharging: Boolean = true,
-    val keepChargingBadge: Boolean = false,
+    val keepChargingBadge: Boolean = true,
     val enableChat: Boolean = true,
     val enableOngoing: Boolean = true,
     val autoExpandOnChat: Boolean = false,
     val autoCollapseSeconds: Int = 5,
     val hideChatContentOnLockscreen: Boolean = true,
     val pausedMusicTimeoutSeconds: Int = 20,
+    val hideSystemHeadsUp: Boolean = true,
+    val cancelSystemNotifOnIsland: Boolean = false,
     val filterChatPackages: Boolean = true,
     val allowedChatPackages: Set<String> = DEFAULT_CHAT_PACKAGES,
     val cutoutAutoCalibrated: Boolean = false
@@ -149,7 +152,8 @@ data class PermissionSnapshot(
     val notificationListenerEnabled: Boolean = false,
     val overlayPermissionGranted: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
-    val postNotificationsGranted: Boolean = true
+    val postNotificationsGranted: Boolean = true,
+    val writeSecureSettingsGranted: Boolean = false
 ) {
     val activeOverlayReady: Boolean
         get() = overlayPermissionGranted || accessibilityEnabled
