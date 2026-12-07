@@ -32,19 +32,26 @@ class IslandNotificationListenerService : NotificationListenerService() {
             "com.miui.clock"
         )
 
-        private val SYSTEM_ONGOING_PACKAGES = setOf(
+        private val BLOCKED_SYSTEM_PACKAGES = setOf(
             "android",
             "com.android.systemui",
+            "miui.systemui.plugin",
             "com.android.settings",
-            "com.android.networkstack.tethering",
-            "com.xiaomi.tethering",
+            "com.miui.securitycenter",
+            "com.xiaomi.misettings",
+            "com.miui.powerkeeper",
+            "com.miui.daemon",
+            "com.xiaomi.xmsf",
+            "com.xiaomi.finddevice",
+            "com.google.android.gms"
+        )
+
+        private val RECORDER_CAST_PACKAGES = setOf(
             "com.miui.screenrecorder",
             "com.android.soundrecorder",
             "com.miui.soundrecorder",
             "com.milink.service",
-            "com.xiaomi.mirror",
-            "com.android.providers.downloads",
-            "com.google.android.apps.maps"
+            "com.xiaomi.mirror"
         )
     }
 
@@ -142,9 +149,9 @@ class IslandNotificationListenerService : NotificationListenerService() {
         val usesChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
         val isClockPkg = sbn.packageName in CLOCK_PACKAGES
         val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val isCountDown = extras.getBoolean(EXTRA_CHRONOMETER_COUNTDOWN, false)
 
-        if ((usesChronometer || isClockPkg) && isOngoing && cfg.enableTimer) {
-            val isCountDown = extras.getBoolean(EXTRA_CHRONOMETER_COUNTDOWN, false)
+        if ((isClockPkg || (usesChronometer && isCountDown && sbn.packageName !in BLOCKED_SYSTEM_PACKAGES)) && isOngoing && cfg.enableTimer) {
             val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
             val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
             val label = title.ifBlank { text.ifBlank { "Timer" } }
@@ -201,7 +208,9 @@ class IslandNotificationListenerService : NotificationListenerService() {
                 return
             }
 
-            if (isSystemNoiseOngoing(sbn.packageName, combinedLower, notification.category)) {
+            if (sbn.packageName in BLOCKED_SYSTEM_PACKAGES ||
+                isSystemNoiseOngoing(sbn.packageName, combinedLower, notification.category)
+            ) {
                 return
             }
 
@@ -214,10 +223,8 @@ class IslandNotificationListenerService : NotificationListenerService() {
                 return
             }
 
-            val isKnownOngoingApp = sbn.packageName in SYSTEM_ONGOING_PACKAGES ||
+            val isKnownOngoingApp = sbn.packageName in RECORDER_CAST_PACKAGES ||
                 notification.category == Notification.CATEGORY_NAVIGATION ||
-                notification.category == Notification.CATEGORY_PROGRESS ||
-                notification.category == Notification.CATEGORY_TRANSPORT ||
                 combinedLower.contains("rekam") ||
                 combinedLower.contains("record") ||
                 combinedLower.contains("vpn") ||
@@ -227,7 +234,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
             val activeProgress = maxProgress > 0 && progress in 0 until maxProgress
             val isChatBgSync = sbn.packageName in IslandStyleConfig.DEFAULT_CHAT_PACKAGES && !activeProgress
 
-            if (!isChatBgSync && (isKnownOngoingApp || activeProgress || indeterminate)) {
+            if (!isChatBgSync && (isKnownOngoingApp || activeProgress)) {
                 val iconBmp = BitmapUtils.iconToBitmap(this, notification.getLargeIcon() ?: notification.smallIcon, 96)
                 val accent = BitmapUtils.extractAccentColor(iconBmp, 0xFF60A5FAL)
                 IslandRepository.upsertOngoingTask(
@@ -255,6 +262,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
         if (isInitialScan) return
         if (!cfg.enableChat) return
         if (isOngoing) return
+        if (sbn.packageName in BLOCKED_SYSTEM_PACKAGES) return
 
         if (rankingMap != null) {
             val ranking = Ranking()
