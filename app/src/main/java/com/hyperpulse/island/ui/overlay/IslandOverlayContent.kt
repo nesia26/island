@@ -191,11 +191,51 @@ fun IslandOverlayContent() {
             isReplying = ui.isReplying,
             maskLockedChat = maskLockedChat,
             onTapCollapsed = {
-                if (primary != null) IslandRepository.setExpanded(true)
+                when (primary) {
+                    null -> Unit
+                    is IslandActivity.ChatNotification, is IslandActivity.OngoingTask -> {
+                        if (!maskLockedChat && cfg.tapNotifOpensDirectly) {
+                            openPrimarySourceApp(context, primary)
+                            if (primary is IslandActivity.ChatNotification && !primary.isCall) {
+                                IslandRepository.dismissPrimary()
+                            }
+                        } else {
+                            IslandRepository.setExpanded(true)
+                        }
+                    }
+                    is IslandActivity.Media, is IslandActivity.Timer -> {
+                        if (cfg.tapMediaOpensDirectly) {
+                            openPrimarySourceApp(context, primary)
+                        } else {
+                            IslandRepository.setExpanded(true)
+                        }
+                    }
+                    is IslandActivity.Charging -> {
+                        IslandRepository.setExpanded(true)
+                    }
+                }
             },
             onLongPressCollapsed = {
-                if (!maskLockedChat) {
-                    openPrimarySourceApp(context, primary)
+                when (primary) {
+                    null -> Unit
+                    is IslandActivity.ChatNotification, is IslandActivity.OngoingTask -> {
+                        if (!maskLockedChat && cfg.tapNotifOpensDirectly) {
+                            // Since 1-tap opens app directly, long-press lets user inspect/reply in expanded card
+                            IslandRepository.setExpanded(true)
+                        } else if (!maskLockedChat) {
+                            openPrimarySourceApp(context, primary)
+                        }
+                    }
+                    is IslandActivity.Media, is IslandActivity.Timer -> {
+                        if (cfg.tapMediaOpensDirectly) {
+                            IslandRepository.setExpanded(true)
+                        } else {
+                            openPrimarySourceApp(context, primary)
+                        }
+                    }
+                    is IslandActivity.Charging -> {
+                        IslandRepository.setExpanded(true)
+                    }
                 }
             },
             onSwipeCollapsed = {
@@ -1503,7 +1543,11 @@ private fun openPrimarySourceApp(context: android.content.Context, primary: Isla
         }
         is IslandActivity.OngoingTask -> {
             if (!PermissionHelper.sendPendingIntentBalSafe(context, primary.contentIntent)) {
-                PermissionHelper.launchPackage(context, primary.packageName)
+                if (primary.isHotspot) {
+                    PermissionHelper.openTetherSettings(context)
+                } else {
+                    PermissionHelper.launchPackage(context, primary.packageName)
+                }
             }
         }
         else -> Unit

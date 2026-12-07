@@ -116,6 +116,8 @@ data class IslandStyleConfig(
     val pausedMusicTimeoutSeconds: Int = 20,
     val hideSystemHeadsUp: Boolean = true,
     val cancelSystemNotifOnIsland: Boolean = false,
+    val tapNotifOpensDirectly: Boolean = true,
+    val tapMediaOpensDirectly: Boolean = false,
     val filterChatPackages: Boolean = true,
     val allowedChatPackages: Set<String> = DEFAULT_CHAT_PACKAGES,
     val cutoutAutoCalibrated: Boolean = false

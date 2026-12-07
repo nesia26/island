@@ -719,6 +719,22 @@ private fun CalibrationTab(
                         }
                     )
                     ToggleRow(
+                        title = "Ketuk Pill Notifikasi Langsung Buka Aplikasi",
+                        subtitle = "Saat pill ringkas notif/tugas diketuk, langsung masuk ke aplikasi (tahan lama untuk perbesar kartu)",
+                        checked = cfg.tapNotifOpensDirectly,
+                        onCheckedChange = { checked ->
+                            IslandPreferences.update(context) { it.copy(tapNotifOpensDirectly = checked) }
+                        }
+                    )
+                    ToggleRow(
+                        title = "Ketuk Pill Musik/Timer Juga Buka Aplikasi",
+                        subtitle = "Jika nonaktif, ketuk pill musik/timer akan membuka panel kontrol Play/Pause",
+                        checked = cfg.tapMediaOpensDirectly,
+                        onCheckedChange = { checked ->
+                            IslandPreferences.update(context) { it.copy(tapMediaOpensDirectly = checked) }
+                        }
+                    )
+                    ToggleRow(
                         title = "Otomatis Perbesar Saat Chat Masuk",
                         subtitle = "Langsung membuka kartu penuh saat pesan baru tiba (jika nonaktif, tampil sebagai pill ringkas)",
                         checked = cfg.autoExpandOnChat,

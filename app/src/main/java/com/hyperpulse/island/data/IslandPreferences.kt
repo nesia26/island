@@ -33,6 +33,8 @@ object IslandPreferences {
     private const val KEY_PAUSED_MUSIC_TIMEOUT_SEC = "paused_music_timeout_sec"
     private const val KEY_HIDE_SYSTEM_HEADS_UP = "hide_system_heads_up"
     private const val KEY_CANCEL_SYSTEM_NOTIF_ON_ISLAND = "cancel_system_notif_on_island"
+    private const val KEY_TAP_NOTIF_DIRECTLY = "tap_notif_opens_directly"
+    private const val KEY_TAP_MEDIA_DIRECTLY = "tap_media_opens_directly"
     private const val KEY_FILTER_CHAT_PACKAGES = "filter_chat_packages"
     private const val KEY_ALLOWED_CHAT_PACKAGES = "allowed_chat_packages"
     private const val KEY_CUTOUT_AUTO_CALIBRATED = "cutout_auto_calibrated"
@@ -96,6 +98,8 @@ object IslandPreferences {
             pausedMusicTimeoutSeconds = sp.getInt(KEY_PAUSED_MUSIC_TIMEOUT_SEC, 20),
             hideSystemHeadsUp = sp.getBoolean(KEY_HIDE_SYSTEM_HEADS_UP, true),
             cancelSystemNotifOnIsland = sp.getBoolean(KEY_CANCEL_SYSTEM_NOTIF_ON_ISLAND, false),
+            tapNotifOpensDirectly = sp.getBoolean(KEY_TAP_NOTIF_DIRECTLY, true),
+            tapMediaOpensDirectly = sp.getBoolean(KEY_TAP_MEDIA_DIRECTLY, false),
             filterChatPackages = sp.getBoolean(KEY_FILTER_CHAT_PACKAGES, true),
             allowedChatPackages = savedPackages?.toSet() ?: IslandStyleConfig.DEFAULT_CHAT_PACKAGES,
             cutoutAutoCalibrated = sp.getBoolean(KEY_CUTOUT_AUTO_CALIBRATED, false)
@@ -128,6 +132,8 @@ object IslandPreferences {
             putInt(KEY_PAUSED_MUSIC_TIMEOUT_SEC, updated.pausedMusicTimeoutSeconds)
             putBoolean(KEY_HIDE_SYSTEM_HEADS_UP, updated.hideSystemHeadsUp)
             putBoolean(KEY_CANCEL_SYSTEM_NOTIF_ON_ISLAND, updated.cancelSystemNotifOnIsland)
+            putBoolean(KEY_TAP_NOTIF_DIRECTLY, updated.tapNotifOpensDirectly)
+            putBoolean(KEY_TAP_MEDIA_DIRECTLY, updated.tapMediaOpensDirectly)
             putBoolean(KEY_FILTER_CHAT_PACKAGES, updated.filterChatPackages)
             putStringSet(KEY_ALLOWED_CHAT_PACKAGES, updated.allowedChatPackages.toSet())
             putBoolean(KEY_CUTOUT_AUTO_CALIBRATED, updated.cutoutAutoCalibrated)
