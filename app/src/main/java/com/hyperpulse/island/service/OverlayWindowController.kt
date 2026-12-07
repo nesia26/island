@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.PixelFormat
 import android.provider.Settings
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -174,16 +175,16 @@ class OverlayWindowController(
         val cfg = IslandPreferences.config.value
         val params = WindowManager.LayoutParams(
             dpToPx(220f),
-            dpToPx(cfg.collapsedHeightDp + 6f),
+            dpToPx(cfg.collapsedHeightDp + 22f),
             windowType,
-            baseFlags(focusable = false),
+            baseFlags(focusable = false, watchOutside = false),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             x = dpToPx(cfg.offsetXdp)
             y = dpToPx(cfg.offsetYdp)
             layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
 
         runCatching {
@@ -259,13 +260,13 @@ class OverlayWindowController(
             }
             WindowMode.COLLAPSED_SINGLE -> {
                 container.visibility = View.VISIBLE
-                targetW = dpToPx(collapsedWidthDp).coerceAtMost(screenWidthPx - dpToPx(24f))
-                targetH = dpToPx(cfg.collapsedHeightDp + 6f)
+                targetW = dpToPx(collapsedWidthDp + 28f).coerceAtMost(screenWidthPx - dpToPx(8f))
+                targetH = dpToPx(cfg.collapsedHeightDp + 22f)
             }
             WindowMode.COLLAPSED_DUAL -> {
                 container.visibility = View.VISIBLE
-                targetW = dpToPx(collapsedWidthDp + 84f).coerceAtMost(screenWidthPx - dpToPx(12f))
-                targetH = dpToPx(cfg.collapsedHeightDp + 6f)
+                targetW = dpToPx(collapsedWidthDp + 112f).coerceAtMost(screenWidthPx - dpToPx(8f))
+                targetH = dpToPx(cfg.collapsedHeightDp + 22f)
             }
             WindowMode.EXPANDED -> {
                 container.visibility = View.VISIBLE
@@ -287,7 +288,7 @@ class OverlayWindowController(
         params.height = targetH
         params.x = if (mode == WindowMode.EXPANDED) 0 else xPx
         params.y = yPx
-        params.flags = baseFlags(focusable)
+        params.flags = baseFlags(focusable, watchOutside = mode == WindowMode.EXPANDED)
 
         lastAppliedWindowMode = mode
         lastAppliedFocusable = focusable
@@ -297,11 +298,13 @@ class OverlayWindowController(
         runCatching { windowManager.updateViewLayout(container, params) }
     }
 
-    private fun baseFlags(focusable: Boolean): Int {
+    private fun baseFlags(focusable: Boolean, watchOutside: Boolean): Int {
         var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (watchOutside) {
+            flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        }
         if (!focusable) {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
@@ -318,6 +321,15 @@ class OverlayWindowController(
 
     private class OverlayRootFrameLayout(context: Context) : FrameLayout(context) {
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN ||
+                ev.actionMasked == MotionEvent.ACTION_UP ||
+                ev.actionMasked == MotionEvent.ACTION_OUTSIDE
+            ) {
+                Log.d(
+                    "HyperPulseTouch",
+                    "action=${ev.actionMasked} x=${ev.x.toInt()} y=${ev.y.toInt()} expanded=${IslandRepository.uiState.value.isExpanded}"
+                )
+            }
             if (ev.action == MotionEvent.ACTION_OUTSIDE && IslandRepository.uiState.value.isExpanded) {
                 IslandRepository.setExpanded(false)
                 return true

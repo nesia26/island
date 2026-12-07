@@ -318,8 +318,11 @@ private fun SimulatorAndTimerTab(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        OutlinedButton(onClick = { IslandRepository.setExpanded(true) }) {
+                            Text("Perbesar Pill", fontSize = 12.sp)
+                        }
                         OutlinedButton(onClick = { IslandRepository.clearAllDemos() }) {
                             Text("Bersihkan Semua Demo", fontSize = 12.sp)
                         }

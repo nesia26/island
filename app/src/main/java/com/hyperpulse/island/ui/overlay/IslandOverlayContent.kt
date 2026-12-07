@@ -2,6 +2,7 @@ package com.hyperpulse.island.ui.overlay
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -25,7 +26,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -94,6 +96,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -193,7 +196,7 @@ fun IslandOverlayContent() {
     val maskLockedChat = isDeviceLocked && cfg.hideChatContentOnLockscreen
 
     Row(
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.Center
     ) {
         if (showDualMini) {
@@ -218,6 +221,7 @@ fun IslandOverlayContent() {
             isReplying = ui.isReplying,
             maskLockedChat = maskLockedChat,
             onTapCollapsed = {
+                Log.d("HyperPulseTouch", "onTapCollapsed primary=${primary?.javaClass?.simpleName}")
                 when (primary) {
                     null -> {
                         IslandRepository.setExpanded(true)
@@ -324,73 +328,128 @@ private fun IslandMainCapsule(
         )
     )
 
-    var accumulatedDrag by remember(primary?.id) { mutableFloatStateOf(0f) }
+    val touchModifier = Modifier.pointerInput(primary?.id, isExpanded) {
+        val swipeThresholdPx = 34.dp.toPx()
+        val longPressMoveLimitPx = 14.dp.toPx()
+        val longPressTimeoutMs = 460L
 
-    Box(
-        modifier = Modifier
-            .width(width)
-            .height(height)
-            .clip(shape)
-            .background(Color(0xFF030508).copy(alpha = pillOpacity.coerceIn(0.75f, 1f)))
-            .border(width = 1.dp, brush = glassBorder, shape = shape)
-            .pointerInput(primary?.id, isExpanded) {
-                detectHorizontalDragGestures(
-                    onDragStart = { accumulatedDrag = 0f },
-                    onHorizontalDrag = { _, dragAmount -> accumulatedDrag += dragAmount },
-                    onDragEnd = {
-                        if (kotlin.math.abs(accumulatedDrag) > 48f) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+            val startX = down.position.x
+            val startY = down.position.y
+            var maxAbsDx = 0f
+            var maxAbsDy = 0f
+            var lastDx = 0f
+            var longPressTriggered = false
+            var dragSwiped = false
+            val startTime = SystemClock.uptimeMillis()
+
+            while (true) {
+                val remainingWait = if (!isExpanded && !longPressTriggered) {
+                    (longPressTimeoutMs - (SystemClock.uptimeMillis() - startTime)).coerceAtLeast(1L)
+                } else {
+                    Long.MAX_VALUE
+                }
+
+                val event = if (remainingWait < Long.MAX_VALUE) {
+                    withTimeoutOrNull(remainingWait) {
+                        awaitPointerEvent(pass = PointerEventPass.Final)
+                    }
+                } else {
+                    awaitPointerEvent(pass = PointerEventPass.Final)
+                }
+
+                if (event == null) {
+                    if (!isExpanded && !longPressTriggered && !down.isConsumed &&
+                        maxAbsDx < longPressMoveLimitPx && maxAbsDy < longPressMoveLimitPx
+                    ) {
+                        longPressTriggered = true
+                        onLongPressCollapsed()
+                    }
+                    continue
+                }
+
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                val dx = change.position.x - startX
+                val dy = change.position.y - startY
+                lastDx = dx
+                if (kotlin.math.abs(dx) > maxAbsDx) maxAbsDx = kotlin.math.abs(dx)
+                if (kotlin.math.abs(dy) > maxAbsDy) maxAbsDy = kotlin.math.abs(dy)
+
+                if (!dragSwiped && maxAbsDx >= swipeThresholdPx && maxAbsDx > maxAbsDy * 1.25f) {
+                    dragSwiped = true
+                }
+
+                if (!change.pressed) {
+                    if (!change.isConsumed && !longPressTriggered) {
+                        if (dragSwiped && kotlin.math.abs(lastDx) >= swipeThresholdPx) {
                             if (isExpanded) {
                                 IslandRepository.setExpanded(false)
                             } else {
                                 onSwipeCollapsed()
                             }
+                        } else if (!isExpanded && maxAbsDx < swipeThresholdPx && maxAbsDy < swipeThresholdPx) {
+                            onTapCollapsed()
                         }
-                        accumulatedDrag = 0f
                     }
-                )
+                    break
+                }
             }
-            .then(
-                if (!isExpanded) {
-                    Modifier.combinedClickable(
-                        onClick = onTapCollapsed,
-                        onLongClick = onLongPressCollapsed
+        }
+    }
+
+    Box(
+        modifier = (if (!isExpanded) {
+            Modifier
+                .width(width + 28.dp)
+                .height(height + 18.dp)
+        } else {
+            Modifier
+                .width(width)
+                .height(height)
+        }).then(touchModifier),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Box(
+            modifier = Modifier
+                .width(width)
+                .height(height)
+                .clip(shape)
+                .background(Color(0xFF030508).copy(alpha = pillOpacity.coerceIn(0.75f, 1f)))
+                .border(width = 1.dp, brush = glassBorder, shape = shape),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedContent(
+                targetState = isExpanded,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)))
+                        .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.96f, animationSpec = tween(120)))
+                },
+                label = "islandModeContent"
+            ) { expanded ->
+                if (!expanded) {
+                    CollapsedPillContent(
+                        activity = primary,
+                        cameraGap = cameraGap,
+                        showIdleEyes = showIdleEyes,
+                        nowElapsedMs = nowElapsedMs,
+                        accentColor = accentColor,
+                        maskLockedChat = maskLockedChat
                     )
                 } else {
-                    Modifier
+                    ExpandedCardContent(
+                        primary = primary,
+                        allActivities = allActivities,
+                        showIdleEyes = showIdleEyes,
+                        shortcutPackages = shortcutPackages,
+                        isShortcutPickerOpen = isShortcutPickerOpen,
+                        onShortcutPickerToggle = onShortcutPickerToggle,
+                        nowElapsedMs = nowElapsedMs,
+                        accentColor = accentColor,
+                        isReplying = isReplying,
+                        maskLockedChat = maskLockedChat
+                    )
                 }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        AnimatedContent(
-            targetState = isExpanded,
-            transitionSpec = {
-                (fadeIn(tween(180)) + scaleIn(initialScale = 0.94f, animationSpec = tween(180)))
-                    .togetherWith(fadeOut(tween(120)) + scaleOut(targetScale = 0.96f, animationSpec = tween(120)))
-            },
-            label = "islandModeContent"
-        ) { expanded ->
-            if (!expanded) {
-                CollapsedPillContent(
-                    activity = primary,
-                    cameraGap = cameraGap,
-                    showIdleEyes = showIdleEyes,
-                    nowElapsedMs = nowElapsedMs,
-                    accentColor = accentColor,
-                    maskLockedChat = maskLockedChat
-                )
-            } else {
-                ExpandedCardContent(
-                    primary = primary,
-                    allActivities = allActivities,
-                    showIdleEyes = showIdleEyes,
-                    shortcutPackages = shortcutPackages,
-                    isShortcutPickerOpen = isShortcutPickerOpen,
-                    onShortcutPickerToggle = onShortcutPickerToggle,
-                    nowElapsedMs = nowElapsedMs,
-                    accentColor = accentColor,
-                    isReplying = isReplying,
-                    maskLockedChat = maskLockedChat
-                )
             }
         }
     }
