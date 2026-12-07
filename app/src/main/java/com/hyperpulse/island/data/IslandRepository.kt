@@ -18,16 +18,18 @@ object IslandRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val activityMap = LinkedHashMap<String, IslandActivity>()
-    private val dismissedTempJobs = HashMap<String, Job>()
+    private val dismissedChatSignatures = HashMap<String, String>()
 
-    private var autoCollapseJob: Job? = null
+    private var expiryTickerJob: Job? = null
     private var chargingSplashJob: Job? = null
     private var builtInTimerJob: Job? = null
 
     private val _uiState = MutableStateFlow(IslandUiState())
     val uiState: StateFlow<IslandUiState> = _uiState.asStateFlow()
 
-    // Callback hooks wired by active services so UI actions affect real system sessions
+    private val _isDeviceLocked = MutableStateFlow(false)
+    val isDeviceLocked: StateFlow<Boolean> = _isDeviceLocked.asStateFlow()
+
     var mediaControlsHandler: MediaControlsHandler? = null
     var replyHandler: ((IslandActivity.ChatNotification, String) -> Boolean)? = null
 
@@ -37,6 +39,21 @@ object IslandRepository {
         fun previous()
         fun seekTo(positionMs: Long)
         fun openApp()
+        fun dismissCurrentSession()
+    }
+
+    fun setDeviceLocked(locked: Boolean) {
+        if (_isDeviceLocked.value != locked) {
+            _isDeviceLocked.value = locked
+            if (locked && _uiState.value.isReplying) {
+                setReplying(false)
+            }
+        }
+    }
+
+    @Synchronized
+    fun isChatSignatureDismissed(id: String, signature: String): Boolean {
+        return dismissedChatSignatures[id] == signature
     }
 
     @Synchronized
@@ -44,8 +61,14 @@ object IslandRepository {
         val cfg = IslandPreferences.config.value
         if (!cfg.enableMusic || media == null) {
             activityMap.remove("media_session")
+            if (_uiState.value.selectedActivityId == "media_session") {
+                _uiState.value = _uiState.value.copy(selectedActivityId = null, isExpanded = false, isReplying = false)
+            }
         } else {
             activityMap[media.id] = media
+            if (!media.isPlaying && media.pausedAutoHideAtElapsedMs != null) {
+                ensureExpiryLoopRunning()
+            }
         }
         recomputeState()
     }
@@ -59,7 +82,6 @@ object IslandRepository {
 
     @Synchronized
     fun removeById(id: String) {
-        dismissedTempJobs.remove(id)?.cancel()
         activityMap.remove(id)
         if (_uiState.value.selectedActivityId == id) {
             _uiState.value = _uiState.value.copy(selectedActivityId = null, isExpanded = false, isReplying = false)
@@ -68,25 +90,9 @@ object IslandRepository {
     }
 
     @Synchronized
-    fun removeByPackageAndPrefix(prefix: String) {
-        val keys = activityMap.keys.filter { it.startsWith(prefix) }
-        keys.forEach {
-            dismissedTempJobs.remove(it)?.cancel()
-            activityMap.remove(it)
-        }
-        recomputeState()
-    }
-
-    @Synchronized
     fun upsertCharging(charging: IslandActivity.Charging, triggerSplash: Boolean) {
         val cfg = IslandPreferences.config.value
-        if (!cfg.enableCharging) {
-            activityMap.remove("charging_status")
-            recomputeState()
-            return
-        }
-
-        if (!charging.isCharging) {
+        if (!cfg.enableCharging || !charging.isCharging) {
             chargingSplashJob?.cancel()
             activityMap.remove("charging_status")
             recomputeState()
@@ -127,29 +133,21 @@ object IslandRepository {
         val cfg = IslandPreferences.config.value
         if (!cfg.enableChat && !chat.isCall) return
 
-        activityMap[chat.id] = chat
-        val expand = if (cfg.autoExpandOnChat && !chat.isCall) true else _uiState.value.isExpanded
-
-        // Non-call temporary chat heads automatically clear from the island after timeout
-        // unless the user is currently expanded / typing a reply
-        if (!chat.isCall) {
-            dismissedTempJobs.remove(chat.id)?.cancel()
-            val timeoutMs = (cfg.autoCollapseSeconds.coerceIn(3, 15)) * 1000L
-            dismissedTempJobs[chat.id] = scope.launch {
-                delay(timeoutMs)
-                if (!_uiState.value.isReplying && !_uiState.value.isExpanded) {
-                    removeById(chat.id)
-                } else {
-                    // Retry once user finishes interaction
-                    delay(4000L)
-                    if (!_uiState.value.isReplying && !_uiState.value.isExpanded) {
-                        removeById(chat.id)
-                    }
-                }
-            }
+        val timeoutMs = (cfg.autoCollapseSeconds.coerceIn(3, 15)) * 1000L
+        val timedChat = if (chat.isCall) {
+            chat.copy(expiresAtElapsedMs = null)
+        } else {
+            chat.copy(expiresAtElapsedMs = SystemClock.elapsedRealtime() + timeoutMs)
         }
 
+        dismissedChatSignatures.remove(chat.id)
+        activityMap[chat.id] = timedChat
+
+        val expand = if (cfg.autoExpandOnChat && !chat.isCall && !_isDeviceLocked.value) true else _uiState.value.isExpanded
         recomputeState(preferId = chat.id, forceExpanded = if (expand) true else null)
+        if (!chat.isCall) {
+            ensureExpiryLoopRunning()
+        }
     }
 
     @Synchronized
@@ -179,32 +177,45 @@ object IslandRepository {
     @Synchronized
     fun dismissPrimary() {
         val primary = _uiState.value.primaryActivity ?: return
-        if (primary is IslandActivity.Media && !primary.isDemo) {
-            // For live music, collapse instead of killing the media session
-            setExpanded(false)
-            return
+        when (primary) {
+            is IslandActivity.Media -> {
+                if (primary.isDemo) {
+                    removeById(primary.id)
+                } else {
+                    mediaControlsHandler?.dismissCurrentSession()
+                    removeById(primary.id)
+                }
+            }
+            is IslandActivity.Timer -> {
+                if (primary.isBuiltIn) {
+                    stopBuiltInTimer()
+                } else {
+                    removeById(primary.id)
+                }
+            }
+            is IslandActivity.ChatNotification -> {
+                dismissedChatSignatures[primary.id] = "${primary.timestampMs}_${primary.message.hashCode()}"
+                removeById(primary.id)
+            }
+            else -> removeById(primary.id)
         }
-        if (primary is IslandActivity.Timer && primary.isBuiltIn) {
-            stopBuiltInTimer()
-            return
-        }
-        removeById(primary.id)
     }
 
     @Synchronized
     fun setExpanded(expanded: Boolean) {
         val current = _uiState.value
         if (!expanded) {
-            autoCollapseJob?.cancel()
-            _uiState.value = current.copy(isExpanded = false, isReplying = false)
-            // If primary was a temporary chat whose timer already passed, schedule clean fade
             val primary = current.primaryActivity
-            if (primary is IslandActivity.ChatNotification && !primary.isCall && !dismissedTempJobs.containsKey(primary.id)) {
-                dismissedTempJobs[primary.id] = scope.launch {
-                    delay(2500L)
-                    if (!_uiState.value.isExpanded) removeById(primary.id)
+            if (primary is IslandActivity.ChatNotification && !primary.isCall) {
+                val now = SystemClock.elapsedRealtime()
+                val currentExp = primary.expiresAtElapsedMs ?: now
+                if (currentExp <= now + 1500L) {
+                    activityMap[primary.id] = primary.copy(expiresAtElapsedMs = now + 1500L)
                 }
+                ensureExpiryLoopRunning()
             }
+            _uiState.value = current.copy(isExpanded = false, isReplying = false)
+            recomputeState()
         } else if (current.primaryActivity != null) {
             _uiState.value = current.copy(isExpanded = true)
         }
@@ -212,6 +223,7 @@ object IslandRepository {
 
     @Synchronized
     fun setReplying(replying: Boolean) {
+        if (_isDeviceLocked.value && replying) return
         _uiState.value = _uiState.value.copy(isReplying = replying)
     }
 
@@ -223,20 +235,77 @@ object IslandRepository {
         if (chat.isDemo) {
             activityMap[chat.id] = chat.copy(
                 message = "Anda membalas: \"$trimmed\"",
-                timestampMs = System.currentTimeMillis()
+                timestampMs = System.currentTimeMillis(),
+                expiresAtElapsedMs = SystemClock.elapsedRealtime() + 2500L
             )
             setReplying(false)
             setExpanded(false)
             recomputeState(preferId = chat.id)
+            ensureExpiryLoopRunning()
             return true
         }
 
         val ok = replyHandler?.invoke(chat, trimmed) ?: false
         if (ok) {
             setReplying(false)
+            dismissedChatSignatures[chat.id] = "${chat.timestampMs}_${chat.message.hashCode()}"
             removeById(chat.id)
         }
         return ok
+    }
+
+    private fun ensureExpiryLoopRunning() {
+        if (expiryTickerJob?.isActive == true) return
+        expiryTickerJob = scope.launch {
+            while (true) {
+                delay(400L)
+                val now = SystemClock.elapsedRealtime()
+                val shouldContinue = processExpirations(now)
+                if (!shouldContinue) break
+            }
+        }
+    }
+
+    @Synchronized
+    private fun processExpirations(now: Long): Boolean {
+        val ui = _uiState.value
+        val toRemove = ArrayList<String>()
+
+        for (item in activityMap.values) {
+            val isFocusedExpanded = ui.isExpanded && ui.primaryActivity?.id == item.id
+            when (item) {
+                is IslandActivity.ChatNotification -> {
+                    val exp = item.expiresAtElapsedMs
+                    if (!item.isCall && exp != null && now >= exp && !isFocusedExpanded && !ui.isReplying) {
+                        dismissedChatSignatures[item.id] = "${item.timestampMs}_${item.message.hashCode()}"
+                        toRemove.add(item.id)
+                    }
+                }
+                is IslandActivity.Media -> {
+                    val hideAt = item.pausedAutoHideAtElapsedMs
+                    if (!item.isPlaying && !item.isDemo && hideAt != null && now >= hideAt && !isFocusedExpanded) {
+                        mediaControlsHandler?.dismissCurrentSession()
+                        toRemove.add(item.id)
+                    }
+                }
+                else -> Unit
+            }
+        }
+
+        if (toRemove.isNotEmpty()) {
+            toRemove.forEach { id ->
+                activityMap.remove(id)
+                if (_uiState.value.selectedActivityId == id) {
+                    _uiState.value = _uiState.value.copy(selectedActivityId = null, isExpanded = false, isReplying = false)
+                }
+            }
+            recomputeState()
+        }
+
+        return activityMap.values.any {
+            (it is IslandActivity.ChatNotification && !it.isCall && it.expiresAtElapsedMs != null) ||
+                (it is IslandActivity.Media && !it.isPlaying && !it.isDemo && it.pausedAutoHideAtElapsedMs != null)
+        }
     }
 
     // ---- Built-in Quick Timer + Demo Simulator Triggers ----
@@ -454,13 +523,13 @@ object IslandRepository {
             primaryActivity = primary,
             secondaryActivity = secondary,
             isExpanded = expanded,
-            isReplying = if (expanded) current.isReplying else false,
+            isReplying = if (expanded && !_isDeviceLocked.value) current.isReplying else false,
             selectedActivityId = primary?.id
         )
     }
 
     private fun sortActivities(items: List<IslandActivity>): List<IslandActivity> {
-        return items.sortedWith(compareBy<IslandActivity> { priorityRank(it) })
+        return items.sortedWith(compareBy { priorityRank(it) })
     }
 
     private fun priorityRank(item: IslandActivity): Int = when (item) {

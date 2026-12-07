@@ -19,11 +19,13 @@ import com.hyperpulse.island.model.NotificationActionItem
 import com.hyperpulse.island.model.PermissionSnapshot
 import com.hyperpulse.island.service.IslandAccessibilityService
 import com.hyperpulse.island.service.IslandNotificationListenerService
+import com.hyperpulse.island.service.IslandOverlayService
 
 object PermissionHelper {
 
     fun snapshot(context: Context): PermissionSnapshot {
         return PermissionSnapshot(
+            overlayServiceRunning = IslandOverlayService.isRunning,
             accessibilityEnabled = isAccessibilityEnabled(context),
             notificationListenerEnabled = isNotificationListenerEnabled(context),
             overlayPermissionGranted = Settings.canDrawOverlays(context),
@@ -71,6 +73,45 @@ object PermissionHelper {
             ) == PackageManager.PERMISSION_GRANTED
         } else {
             true
+        }
+    }
+
+    fun ensureActiveOverlayService(context: Context) {
+        if (IslandAccessibilityService.isRunning) return
+        if (Settings.canDrawOverlays(context)) {
+            startOverlayService(context)
+        }
+    }
+
+    fun startOverlayService(context: Context) {
+        val intent = Intent(context, IslandOverlayService::class.java)
+        runCatching {
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+
+    fun stopOverlayService(context: Context) {
+        runCatching {
+            context.stopService(Intent(context, IslandOverlayService::class.java))
+        }
+    }
+
+    fun disableAccessibilityAndFallback(context: Context) {
+        IslandAccessibilityService.requestDisableSelf()
+        if (Settings.canDrawOverlays(context)) {
+            startOverlayService(context)
+        }
+    }
+
+    fun openOverlayPermissionSettings(context: Context) {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (!startSafely(context, intent)) {
+            openAppDetailsSettings(context)
         }
     }
 

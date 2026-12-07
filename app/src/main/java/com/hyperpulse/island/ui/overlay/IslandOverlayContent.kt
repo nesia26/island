@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -102,13 +103,13 @@ import java.util.Locale
 fun IslandOverlayContent() {
     val ui by IslandRepository.uiState.collectAsState()
     val cfg by IslandPreferences.config.collectAsState()
+    val isDeviceLocked by IslandRepository.isDeviceLocked.collectAsState()
     val context = LocalContext.current
 
     val primary = ui.primaryActivity
     val secondary = ui.secondaryActivity
     if (primary == null && !cfg.showIdlePill) return
 
-    // Live ticker runs only when an active playing media track or unpaused timer is visible
     var nowElapsedMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val needsLiveTick = (primary is IslandActivity.Media && primary.isPlaying) ||
         (primary is IslandActivity.Timer && !primary.isPaused) ||
@@ -130,9 +131,9 @@ fun IslandOverlayContent() {
         is IslandActivity.Media -> 176.dp + extraGap
         is IslandActivity.Timer -> 180.dp + extraGap
         is IslandActivity.Charging -> 184.dp + extraGap
-        is IslandActivity.ChatNotification -> 214.dp + extraGap
+        is IslandActivity.ChatNotification -> 224.dp + extraGap
         is IslandActivity.OngoingTask -> 192.dp + extraGap
-        null -> 104.dp + extraGap
+        null -> 96.dp + extraGap
     }
 
     val expandedHeight = when (primary) {
@@ -140,7 +141,7 @@ fun IslandOverlayContent() {
         is IslandActivity.Timer -> if (ui.activities.size > 1) 168.dp else 138.dp
         is IslandActivity.Charging -> if (ui.activities.size > 1) 168.dp else 138.dp
         is IslandActivity.ChatNotification -> {
-            val base = if (ui.isReplying) 206.dp else 164.dp
+            val base = if (ui.isReplying && !isDeviceLocked) 206.dp else 164.dp
             if (ui.activities.size > 1) base + 28.dp else base
         }
         is IslandActivity.OngoingTask -> if (ui.activities.size > 1) 168.dp else 138.dp
@@ -165,12 +166,12 @@ fun IslandOverlayContent() {
 
     val accentColor = remember(primary) { resolveAccentColor(primary) }
     val showDualMini = !ui.isExpanded && secondary != null && cfg.enableDualPill
+    val maskLockedChat = isDeviceLocked && cfg.hideChatContentOnLockscreen
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        // Symmetric left spacer keeps PrimaryPill centered over the hardware punch-hole in dual-pill mode
         if (showDualMini) {
             Spacer(modifier = Modifier.width(40.dp))
         }
@@ -187,18 +188,17 @@ fun IslandOverlayContent() {
             cameraGap = cfg.cameraGapDp.dp,
             nowElapsedMs = nowElapsedMs,
             isReplying = ui.isReplying,
+            maskLockedChat = maskLockedChat,
             onTapCollapsed = {
                 if (primary != null) IslandRepository.setExpanded(true)
             },
             onLongPressCollapsed = {
-                openPrimarySourceApp(context, primary)
-            },
-            onSwipeCollapsed = { direction ->
-                if (ui.activities.size > 1) {
-                    IslandRepository.cycleNextActivity()
-                } else if (direction != 0) {
-                    IslandRepository.dismissPrimary()
+                if (!maskLockedChat) {
+                    openPrimarySourceApp(context, primary)
                 }
+            },
+            onSwipeCollapsed = {
+                IslandRepository.dismissPrimary()
             }
         )
 
@@ -208,6 +208,7 @@ fun IslandOverlayContent() {
                 activity = secondary,
                 sizeDp = cfg.collapsedHeightDp.dp,
                 opacity = cfg.pillOpacity,
+                maskLockedChat = maskLockedChat,
                 onClick = { IslandRepository.selectActivity(secondary.id) }
             )
         }
@@ -228,9 +229,10 @@ private fun IslandMainCapsule(
     cameraGap: Dp,
     nowElapsedMs: Long,
     isReplying: Boolean,
+    maskLockedChat: Boolean,
     onTapCollapsed: () -> Unit,
     onLongPressCollapsed: () -> Unit,
-    onSwipeCollapsed: (Int) -> Unit
+    onSwipeCollapsed: () -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val glassBorder = Brush.linearGradient(
@@ -255,11 +257,11 @@ private fun IslandMainCapsule(
                     onDragStart = { accumulatedDrag = 0f },
                     onHorizontalDrag = { _, dragAmount -> accumulatedDrag += dragAmount },
                     onDragEnd = {
-                        if (kotlin.math.abs(accumulatedDrag) > 54f) {
+                        if (kotlin.math.abs(accumulatedDrag) > 48f) {
                             if (isExpanded) {
                                 IslandRepository.setExpanded(false)
                             } else {
-                                onSwipeCollapsed(if (accumulatedDrag > 0) 1 else -1)
+                                onSwipeCollapsed()
                             }
                         }
                         accumulatedDrag = 0f
@@ -291,7 +293,8 @@ private fun IslandMainCapsule(
                     activity = primary,
                     cameraGap = cameraGap,
                     nowElapsedMs = nowElapsedMs,
-                    accentColor = accentColor
+                    accentColor = accentColor,
+                    maskLockedChat = maskLockedChat
                 )
             } else {
                 ExpandedCardContent(
@@ -299,7 +302,8 @@ private fun IslandMainCapsule(
                     allActivities = allActivities,
                     nowElapsedMs = nowElapsedMs,
                     accentColor = accentColor,
-                    isReplying = isReplying
+                    isReplying = isReplying,
+                    maskLockedChat = maskLockedChat
                 )
             }
         }
@@ -311,7 +315,8 @@ private fun CollapsedPillContent(
     activity: IslandActivity?,
     cameraGap: Dp,
     nowElapsedMs: Long,
-    accentColor: Color
+    accentColor: Color,
+    maskLockedChat: Boolean
 ) {
     Row(
         modifier = Modifier
@@ -346,24 +351,39 @@ private fun CollapsedPillContent(
                     )
                 }
                 is IslandActivity.ChatNotification -> {
-                    ChatAvatarThumb(
-                        avatar = activity.avatar,
-                        appIcon = activity.appIcon,
-                        isCall = activity.isCall,
-                        accent = accentColor,
-                        size = 22.dp
-                    )
+                    if (maskLockedChat && !activity.isCall) {
+                        // Lockscreen privacy: never show sender avatar, only app icon or lock badge
+                        if (activity.appIcon != null && !activity.appIcon.isRecycled) {
+                            Image(
+                                bitmap = activity.appIcon.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(20.dp).clip(CircleShape)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    } else {
+                        ChatAvatarThumb(
+                            avatar = activity.avatar,
+                            appIcon = activity.appIcon,
+                            isCall = activity.isCall,
+                            accent = accentColor,
+                            size = 22.dp
+                        )
+                    }
                 }
                 is IslandActivity.OngoingTask -> {
                     AlbumArtThumb(bitmap = activity.icon, accent = accentColor, size = 20.dp)
                 }
                 null -> {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF38BDF8).copy(alpha = 0.7f))
-                    )
+                    // Clean idle pill with no text label
+                    Spacer(modifier = Modifier.width(12.dp))
                 }
             }
         }
@@ -402,14 +422,37 @@ private fun CollapsedPillContent(
                     )
                 }
                 is IslandActivity.ChatNotification -> {
-                    Text(
-                        text = activity.sender.substringBefore(" "),
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (maskLockedChat && !activity.isCall) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "Pesan",
+                                color = Color.White.copy(alpha = 0.9f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                            PillCloseButton(onClick = { IslandRepository.dismissPrimary() })
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = activity.sender.substringBefore(" "),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            PillCloseButton(onClick = { IslandRepository.dismissPrimary() })
+                        }
+                    }
                 }
                 is IslandActivity.OngoingTask -> {
                     val pctText = if (activity.maxProgress > 0) {
@@ -427,15 +470,30 @@ private fun CollapsedPillContent(
                     )
                 }
                 null -> {
-                    Text(
-                        text = "HP",
-                        color = Color.White.copy(alpha = 0.45f),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    // Clean minimal idle pill without "HP" text
+                    Spacer(modifier = Modifier.width(12.dp))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PillCloseButton(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.16f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = "Tutup",
+            tint = Color.White,
+            modifier = Modifier.size(12.dp)
+        )
     }
 }
 
@@ -444,6 +502,7 @@ private fun SecondaryMiniBubble(
     activity: IslandActivity,
     sizeDp: Dp,
     opacity: Float,
+    maskLockedChat: Boolean,
     onClick: () -> Unit
 ) {
     val accent = remember(activity) { resolveAccentColor(activity) }
@@ -472,7 +531,11 @@ private fun SecondaryMiniBubble(
             }
             is IslandActivity.ChatNotification -> {
                 Icon(
-                    imageVector = if (activity.isCall) Icons.Rounded.Call else Icons.Rounded.ChatBubble,
+                    imageVector = when {
+                        activity.isCall -> Icons.Rounded.Call
+                        maskLockedChat -> Icons.Rounded.Lock
+                        else -> Icons.Rounded.ChatBubble
+                    },
                     contentDescription = null,
                     tint = accent,
                     modifier = Modifier.size(15.dp)
@@ -491,7 +554,8 @@ private fun ExpandedCardContent(
     allActivities: List<IslandActivity>,
     nowElapsedMs: Long,
     accentColor: Color,
-    isReplying: Boolean
+    isReplying: Boolean,
+    maskLockedChat: Boolean
 ) {
     if (primary == null) return
     Column(
@@ -505,7 +569,7 @@ private fun ExpandedCardContent(
                 is IslandActivity.Media -> ExpandedMediaCard(primary, nowElapsedMs, accentColor)
                 is IslandActivity.Timer -> ExpandedTimerCard(primary, nowElapsedMs, accentColor)
                 is IslandActivity.Charging -> ExpandedChargingCard(primary)
-                is IslandActivity.ChatNotification -> ExpandedChatCard(primary, accentColor, isReplying)
+                is IslandActivity.ChatNotification -> ExpandedChatCard(primary, accentColor, isReplying, maskLockedChat)
                 is IslandActivity.OngoingTask -> ExpandedOngoingCard(primary, accentColor)
             }
         }
@@ -580,11 +644,16 @@ private fun ExpandedMediaCard(
                 onClick = { IslandRepository.setExpanded(false) },
                 modifier = Modifier.size(28.dp)
             ) {
-                Icon(Icons.Rounded.KeyboardArrowUp, null, tint = Color.White.copy(alpha = 0.7f))
+                Icon(Icons.Rounded.KeyboardArrowUp, "Perkecil", tint = Color.White.copy(alpha = 0.7f))
+            }
+            IconButton(
+                onClick = { IslandRepository.dismissPrimary() },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(Icons.Rounded.Close, "Tutup Musik", tint = Color.White.copy(alpha = 0.65f))
             }
         }
 
-        // Seekbar + Timestamps
         Column(modifier = Modifier.fillMaxWidth()) {
             Slider(
                 value = progressFraction,
@@ -855,10 +924,78 @@ private fun ExpandedChargingCard(charging: IslandActivity.Charging) {
 private fun ExpandedChatCard(
     chat: IslandActivity.ChatNotification,
     accent: Color,
-    isReplying: Boolean
+    isReplying: Boolean,
+    maskLockedChat: Boolean
 ) {
     val context = LocalContext.current
     var replyDraft by remember(chat.id) { mutableStateOf("") }
+
+    if (maskLockedChat && !chat.isCall) {
+        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Lock, null, tint = accent, modifier = Modifier.size(20.dp))
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = chat.appName,
+                        color = accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "Isi chat disembunyikan di layar kunci",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Buka kunci layar untuk membaca pesan",
+                        color = Color.White.copy(alpha = 0.62f),
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
+                IconButton(
+                    onClick = { IslandRepository.dismissPrimary() },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(Icons.Rounded.Close, "Tutup", tint = Color.White)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                FilledTonalButton(
+                    onClick = { IslandRepository.dismissPrimary() },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = Color.White.copy(alpha = 0.16f),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Text("Tutup Notifikasi", fontSize = 12.sp)
+                }
+            }
+        }
+        return
+    }
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
         Row(
@@ -894,7 +1031,7 @@ private fun ExpandedChatCard(
                 onClick = { IslandRepository.dismissPrimary() },
                 modifier = Modifier.size(28.dp)
             ) {
-                Icon(Icons.Rounded.Close, "Tutup", tint = Color.White.copy(alpha = 0.65f))
+                Icon(Icons.Rounded.Close, "Tutup", tint = Color.White.copy(alpha = 0.7f))
             }
         }
 
@@ -1021,10 +1158,10 @@ private fun ExpandedOngoingCard(
                 }
             }
             IconButton(
-                onClick = { IslandRepository.setExpanded(false) },
+                onClick = { IslandRepository.dismissPrimary() },
                 modifier = Modifier.size(28.dp)
             ) {
-                Icon(Icons.Rounded.KeyboardArrowUp, null, tint = Color.White.copy(alpha = 0.7f))
+                Icon(Icons.Rounded.Close, "Tutup", tint = Color.White.copy(alpha = 0.7f))
             }
         }
 

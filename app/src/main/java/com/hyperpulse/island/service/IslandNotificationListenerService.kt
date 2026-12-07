@@ -1,6 +1,7 @@
 package com.hyperpulse.island.service
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -13,6 +14,7 @@ import com.hyperpulse.island.model.NotificationActionItem
 import com.hyperpulse.island.system.BitmapUtils
 import com.hyperpulse.island.system.MediaSessionObserver
 import com.hyperpulse.island.system.PermissionHelper
+import com.hyperpulse.island.system.ScreenLockObserver
 
 class IslandNotificationListenerService : NotificationListenerService() {
 
@@ -31,6 +33,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
     }
 
     private var mediaObserver: MediaSessionObserver? = null
+    private val lastSeenSignatureByKey = HashMap<String, String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -48,9 +51,15 @@ class IslandNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         isConnected = true
-        mediaObserver = MediaSessionObserver(this).also { it.start() }
+        ScreenLockObserver.refresh(this)
+        PermissionHelper.ensureActiveOverlayService(this)
+        mediaObserver = MediaSessionObserver(
+            context = this,
+            hasActiveMediaNotification = ::hasActiveMediaNotificationForPackage
+        ).also { it.start() }
+
         runCatching {
-            activeNotifications?.forEach { parseAndPublish(it, isInitialScan = true) }
+            activeNotifications?.forEach { parseAndPublish(it, rankingMap = currentRanking, isInitialScan = true) }
         }
     }
 
@@ -59,30 +68,52 @@ class IslandNotificationListenerService : NotificationListenerService() {
         isConnected = false
         mediaObserver?.stop()
         mediaObserver = null
+        lastSeenSignatureByKey.clear()
     }
 
     override fun onDestroy() {
         isConnected = false
         mediaObserver?.stop()
         mediaObserver = null
+        lastSeenSignatureByKey.clear()
         IslandRepository.replyHandler = null
         super.onDestroy()
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+    override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
         if (sbn == null) return
-        parseAndPublish(sbn, isInitialScan = false)
+        ScreenLockObserver.refresh(this)
+        parseAndPublish(sbn, rankingMap = rankingMap ?: currentRanking, isInitialScan = false)
         mediaObserver?.refreshActiveSessions()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         if (sbn == null) return
+        lastSeenSignatureByKey.remove(sbn.key)
         IslandRepository.removeById("timer_${sbn.key}")
         IslandRepository.removeById("chat_${sbn.key}")
         IslandRepository.removeById("task_${sbn.key}")
+        mediaObserver?.onNotificationRemoved(sbn.packageName)
+        mediaObserver?.refreshActiveSessions()
     }
 
-    private fun parseAndPublish(sbn: StatusBarNotification, isInitialScan: Boolean) {
+    private fun hasActiveMediaNotificationForPackage(packageName: String): Boolean {
+        return runCatching {
+            activeNotifications?.any { sbn ->
+                if (sbn.packageName != packageName) return@any false
+                val extras = sbn.notification?.extras ?: return@any false
+                val template = extras.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+                template.contains("MediaStyle") ||
+                    (sbn.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+            } ?: false
+        }.getOrDefault(false)
+    }
+
+    private fun parseAndPublish(
+        sbn: StatusBarNotification,
+        rankingMap: RankingMap?,
+        isInitialScan: Boolean
+    ) {
         if (sbn.packageName == packageName) return
         val notification = sbn.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
@@ -101,7 +132,6 @@ class IslandNotificationListenerService : NotificationListenerService() {
             val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
             val label = title.ifBlank { text.ifBlank { "Timer" } }
 
-            // Notification.when is UTC wall-clock ms; convert delta to elapsedRealtime()
             val deltaFromNowMs = notification.`when` - System.currentTimeMillis()
             val targetOrBaseElapsed = SystemClock.elapsedRealtime() + deltaFromNowMs
             val isPaused = !usesChronometer && isClockPkg
@@ -136,12 +166,13 @@ class IslandNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        // 4. Ongoing Navigation or Download Progress
+        // 4. Ongoing Navigation or active Download Progress
         val maxProgress = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
         val progress = extras.getInt(Notification.EXTRA_PROGRESS, 0)
         val indeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
         val isNav = notification.category == Notification.CATEGORY_NAVIGATION
-        if (isOngoing && (isNav || maxProgress > 0 || indeterminate) && cfg.enableOngoing) {
+        val activeProgress = maxProgress > 0 && progress in 0 until maxProgress
+        if (isOngoing && (isNav || activeProgress) && cfg.enableOngoing) {
             val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
                 .ifBlank { resolveAppName(sbn.packageName) }
             val subtitle = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
@@ -164,12 +195,22 @@ class IslandNotificationListenerService : NotificationListenerService() {
                 )
             )
             return
+        } else if (maxProgress > 0 && progress >= maxProgress) {
+            IslandRepository.removeById("task_${sbn.key}")
         }
 
-        // 5. Chat & Important Notifications (do not flood island with old pre-existing notifications on initial scan)
+        // 5. Chat & Important Notifications
         if (isInitialScan) return
         if (!cfg.enableChat) return
         if (isOngoing) return
+
+        // Skip silent low-importance notifications
+        if (rankingMap != null) {
+            val ranking = Ranking()
+            if (rankingMap.getRanking(sbn.key, ranking) && ranking.importance < NotificationManager.IMPORTANCE_DEFAULT) {
+                return
+            }
+        }
 
         val isMessaging = template.contains("MessagingStyle") ||
             notification.category == Notification.CATEGORY_MESSAGE
@@ -190,6 +231,16 @@ class IslandNotificationListenerService : NotificationListenerService() {
         val (sender, message) = extractSenderAndMessage(sbn.packageName, extras)
         if (sender.isBlank() && message.isBlank()) return
 
+        val chatId = "chat_${sbn.key}"
+        val signature = "${sbn.postTime}_${message.hashCode()}"
+
+        if (!isCall) {
+            if (IslandRepository.isChatSignatureDismissed(chatId, signature)) return
+            val onlyAlertOnce = (notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0
+            if (onlyAlertOnce && lastSeenSignatureByKey[sbn.key] == signature) return
+            lastSeenSignatureByKey[sbn.key] = signature
+        }
+
         val largeBmp = BitmapUtils.iconToBitmap(this, notification.getLargeIcon(), 120)
         val smallBmp = BitmapUtils.iconToBitmap(this, notification.smallIcon, 72)
         val accent = BitmapUtils.extractAccentColor(largeBmp ?: smallBmp, if (isCall) 0xFF22C55EL else 0xFF34D399L)
@@ -200,7 +251,7 @@ class IslandNotificationListenerService : NotificationListenerService() {
 
         IslandRepository.upsertChatNotification(
             IslandActivity.ChatNotification(
-                id = "chat_${sbn.key}",
+                id = chatId,
                 packageName = sbn.packageName,
                 appName = resolveAppName(sbn.packageName),
                 sender = sender.ifBlank { resolveAppName(sbn.packageName) },

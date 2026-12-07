@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         IslandPreferences.init(this)
+        PermissionHelper.ensureActiveOverlayService(this)
         permissionSnapshot = PermissionHelper.snapshot(this)
 
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
@@ -47,6 +48,7 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     permissions = permissionSnapshot,
                     onRefreshPermissions = {
+                        PermissionHelper.ensureActiveOverlayService(this)
                         permissionSnapshot = PermissionHelper.snapshot(this)
                     },
                     onRecalibrateCutout = {
@@ -78,6 +80,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        PermissionHelper.ensureActiveOverlayService(this)
         permissionSnapshot = PermissionHelper.snapshot(this)
     }
 

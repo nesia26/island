@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -126,7 +127,7 @@ fun MainScreen(
 
             when (selectedTab) {
                 0 -> SimulatorAndTimerTab(
-                    permissionsReady = permissions.accessibilityEnabled,
+                    overlayReady = permissions.activeOverlayReady,
                     onJumpSetup = { selectedTab = 1 }
                 )
                 1 -> HyperOsSetupTab(
@@ -152,7 +153,12 @@ private fun HeaderStatusCard(
     onJumpSetup: () -> Unit
 ) {
     val ready = permissions.coreReady
-    val badgeColor = if (ready) HyperEmerald else HyperAmber
+    val bankingSafe = !permissions.accessibilityEnabled && permissions.overlayPermissionGranted
+    val badgeColor = when {
+        ready && !permissions.accessibilityEnabled -> HyperEmerald
+        ready -> HyperCyan
+        else -> HyperAmber
+    }
 
     Card(
         modifier = Modifier
@@ -197,10 +203,10 @@ private fun HeaderStatusCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = if (ready) {
-                        "Aktif (Non-Root • Android 14) • $activeCount aktivitas"
-                    } else {
-                        "Perlu mengaktifkan Aksesibilitas & Akses Notifikasi"
+                    text = when {
+                        ready && bankingSafe -> "Aktif • Aman m-Banking • $activeCount aktivitas"
+                        ready && permissions.accessibilityEnabled -> "Aktif (Mode Aksesibilitas) • $activeCount aktivitas"
+                        else -> "Aktifkan Izin Overlay & Notifikasi"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -230,7 +236,7 @@ private fun HeaderStatusCard(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SimulatorAndTimerTab(
-    permissionsReady: Boolean,
+    overlayReady: Boolean,
     onJumpSetup: () -> Unit
 ) {
     LazyColumn(
@@ -238,7 +244,7 @@ private fun SimulatorAndTimerTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (!permissionsReady) {
+        if (!overlayReady) {
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -254,7 +260,7 @@ private fun SimulatorAndTimerTab(
                         Icon(Icons.Rounded.WarningAmber, null, tint = HyperAmber)
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Aktifkan Aksesibilitas Overlay terlebih dahulu di tab Setup HyperOS agar kapsul muncul di atas kamera punch-hole.",
+                            text = "Aktifkan izin 'Tampilkan di atas aplikasi lain' di tab Setup HyperOS (Aman m-Banking) agar kapsul tampil di kamera punch-hole.",
                             fontSize = 13.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -272,7 +278,7 @@ private fun SimulatorAndTimerTab(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Tekan tombol di bawah untuk menguji animasi pill, mode Dual-Pill, ketuk untuk memperbesar, atau geser untuk menutup.",
+                        text = "Tekan tombol di bawah untuk menguji animasi pill, mode Dual-Pill, ketuk untuk memperbesar, atau geser / klik X untuk menutup.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -356,26 +362,34 @@ private fun HyperOsSetupTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = HyperCyan.copy(alpha = 0.12f))
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Langkah Khusus Android 14 / HyperOS 1 (APK Sideload)",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = HyperCyan
-                    )
-                    Text(
-                        text = "Jika tombol Aksesibilitas / Notifikasi diblokir bertuliskan 'Setelan dibatasi':\n1. Buka Info Aplikasi di bawah.\n2. Ketuk ikon titik tiga (⋮) di pojok kanan atas.\n3. Pilih 'Izinkan setelan terbatas' (Allow restricted settings).",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Button(onClick = { PermissionHelper.openAppDetailsSettings(context) }) {
-                        Text("Buka Info Aplikasi", fontSize = 12.sp)
+        // Alert card when Accessibility is enabled (conflicts with Indonesian m-banking)
+        if (permissions.accessibilityEnabled) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = HyperRose.copy(alpha = 0.16f))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Aksesibilitas Sedang Aktif (Dapat Memblokir m-Banking)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = HyperRose
+                        )
+                        Text(
+                            text = "Aplikasi m-Banking (BCA, BRImo, Livin', BNI, DANA) menolak dibuka jika layanan Aksesibilitas aktif. Matikan Aksesibilitas di bawah untuk beralih otomatis ke Mode Aman Overlay.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Button(
+                            onClick = {
+                                PermissionHelper.disableAccessibilityAndFallback(context)
+                                onRefresh()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = HyperRose)
+                        ) {
+                            Text("Matikan Aksesibilitas (Aman m-Banking)", fontSize = 12.sp, color = Color.White)
+                        }
                     }
                 }
             }
@@ -383,19 +397,33 @@ private fun HyperOsSetupTab(
 
         item {
             PermissionStepCard(
-                title = "1. Aksesibilitas Overlay (Wajib)",
-                description = "Menggambar kapsul HyperIsland langsung di atas bilah status & kamera punch-hole tanpa akses root. Aplikasi tidak membaca konten layar Anda.",
-                granted = permissions.accessibilityEnabled,
-                icon = Icons.Rounded.CenterFocusStrong,
-                buttonLabel = if (permissions.accessibilityEnabled) "Sudah Aktif" else "Aktifkan Overlay",
-                onClick = { PermissionHelper.openAccessibilitySettings(context) }
+                title = "1. Izin Tampilkan di Atas Aplikasi (Wajib • Aman m-Banking)",
+                description = "Menampilkan Dynamic Island tanpa Aksesibilitas sehingga semua m-Banking bisa dibuka normal. Aktifkan 'Tampilkan di atas aplikasi lain'.",
+                granted = permissions.overlayPermissionGranted,
+                icon = Icons.Rounded.Layers,
+                buttonLabel = if (permissions.overlayPermissionGranted) "Sudah Aktif" else "Izinkan Overlay",
+                onClick = { PermissionHelper.openOverlayPermissionSettings(context) }
             )
+        }
+
+        if (permissions.overlayPermissionGranted && !permissions.overlayServiceRunning && !permissions.accessibilityEnabled) {
+            item {
+                Button(
+                    onClick = {
+                        PermissionHelper.startOverlayService(context)
+                        onRefresh()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Jalankan Layanan Dynamic Island Sekarang")
+                }
+            }
         }
 
         item {
             PermissionStepCard(
                 title = "2. Akses Notifikasi (Musik, Chat, Timer)",
-                description = "Membaca sesi pemutar musik (Spotify/YT Music), timer aplikasi Jam, serta notifikasi chat & balas cepat.",
+                description = "Membaca pemutar musik (Spotify/YT Music), timer jam, serta notifikasi chat & balas cepat. (Jika terkunci 'Setelan dibatasi', buka Info Aplikasi > titik tiga > Izinkan setelan terbatas).",
                 granted = permissions.notificationListenerEnabled,
                 icon = Icons.Rounded.NotificationsActive,
                 buttonLabel = if (permissions.notificationListenerEnabled) "Sudah Aktif" else "Izinkan Notifikasi",
@@ -406,7 +434,7 @@ private fun HyperOsSetupTab(
         item {
             PermissionStepCard(
                 title = "3. Baterai: Tanpa Pembatasan (Anti-Kill HyperOS)",
-                description = "Mencegah HyperOS 1 mematikan layanan overlay dan pemantau baterai saat layar mati atau RAM penuh.",
+                description = "Mencegah HyperOS 1 mematikan layanan overlay dan pemantau baterai di latar belakang.",
                 granted = permissions.batteryOptimizationIgnored,
                 icon = Icons.Rounded.Security,
                 buttonLabel = if (permissions.batteryOptimizationIgnored) "Sudah Bebas" else "Atur Baterai",
@@ -426,11 +454,14 @@ private fun HyperOsSetupTab(
                         fontSize = 14.sp
                     )
                     Text(
-                        text = "• Aktifkan 'Mulai Otomatis' (Autostart).\n• Di 'Perizinan lainnya', aktifkan 'Tampilkan jendela pop-up saat berjalan di latar belakang' & 'Tampilkan di Layar kunci'.\n• Kunci aplikasi ini di layar Recent Apps (tekan tahan kartu aplikasi -> ikon gembok).",
+                        text = "• Jika Android 14 memblokir Akses Notifikasi: buka Info Aplikasi -> titik 3 kanan atas -> 'Izinkan setelan terbatas'.\n• Aktifkan 'Mulai Otomatis' (Autostart).\n• Di 'Perizinan lainnya', aktifkan 'Tampilkan jendela pop-up saat berjalan di latar belakang'.\n• Kunci aplikasi di Recent Apps (tekan tahan kartu -> gembok).",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { PermissionHelper.openAppDetailsSettings(context) }) {
+                            Text("Info Aplikasi", fontSize = 12.sp)
+                        }
                         OutlinedButton(onClick = { PermissionHelper.openHyperOsAutostart(context) }) {
                             Text("Mulai Otomatis", fontSize = 12.sp)
                         }
@@ -440,7 +471,48 @@ private fun HyperOsSetupTab(
                     }
                     if (!permissions.postNotificationsGranted) {
                         OutlinedButton(onClick = onRequestPostNotifications) {
-                            Text("Izinkan Notifikasi Aplikasi (Opsional)", fontSize = 12.sp)
+                            Text("Izinkan Notifikasi Layanan", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.CenterFocusStrong, null, tint = HyperAmber, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Mode Aksesibilitas (Opsional - Khusus Lockscreen)",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
+                    Text(
+                        text = "Android memblokir overlay standar di layar kunci. Mode Aksesibilitas memungkinkan kapsul muncul di Lockscreen (dengan isi chat disensor otomatis & tombol X), tetapi memicu deteksi di m-Banking. Anda juga bisa menambah tile 'HyperPulse' di Control Center untuk mematikan Aksesibilitas dalam 1 ketukan.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (permissions.accessibilityEnabled) {
+                            Button(
+                                onClick = {
+                                    PermissionHelper.disableAccessibilityAndFallback(context)
+                                    onRefresh()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = HyperRose)
+                            ) {
+                                Text("Matikan Aksesibilitas", fontSize = 12.sp, color = Color.White)
+                            }
+                        } else {
+                            OutlinedButton(onClick = { PermissionHelper.openAccessibilitySettings(context) }) {
+                                Text("Buka Aksesibilitas (Opsional)", fontSize = 12.sp)
+                            }
                         }
                     }
                 }
@@ -570,7 +642,7 @@ private fun CalibrationTab(
                     )
                     ToggleRow(
                         title = "Tampilkan Pill Minimal saat Idle",
-                        subtitle = "Menampilkan kapsul kecil di kamera meski tidak ada musik/timer/chat aktif",
+                        subtitle = "Menampilkan kapsul hitam polos di kamera meski tidak ada aktivitas aktif",
                         checked = cfg.showIdlePill,
                         onCheckedChange = { checked ->
                             IslandPreferences.update(context) { it.copy(showIdlePill = checked) }
@@ -609,11 +681,20 @@ private fun ModulesAndFilterTab(cfg: IslandStyleConfig) {
                     SectionTitle("Modul Aktivitas HyperIsland")
                     ToggleRow(
                         title = "Kontrol Musik & Media",
-                        subtitle = "Spotify, YouTube Music, Apple Music, Mi Music + waveform & seekbar",
+                        subtitle = "Otomatis hilang saat musik dihentikan / aplikasi ditutup",
                         checked = cfg.enableMusic,
                         onCheckedChange = { checked ->
                             IslandPreferences.update(context) { it.copy(enableMusic = checked) }
                             IslandRepository.refreshVisibilityFromConfig()
+                        }
+                    )
+                    CalibrationSlider(
+                        label = "Sembunyikan Musik Dijeda Setelah",
+                        valueText = "${cfg.pausedMusicTimeoutSeconds} detik",
+                        value = cfg.pausedMusicTimeoutSeconds.toFloat(),
+                        range = 5f..60f,
+                        onValueChange = { v ->
+                            IslandPreferences.update(context) { it.copy(pausedMusicTimeoutSeconds = v.roundToInt()) }
                         }
                     )
                     ToggleRow(
@@ -650,6 +731,14 @@ private fun ModulesAndFilterTab(cfg: IslandStyleConfig) {
                         onCheckedChange = { checked ->
                             IslandPreferences.update(context) { it.copy(enableChat = checked) }
                             IslandRepository.refreshVisibilityFromConfig()
+                        }
+                    )
+                    ToggleRow(
+                        title = "Sembunyikan Isi Chat di Layar Kunci",
+                        subtitle = "Menyensor nama pengirim & isi pesan saat layar terkunci serta menampilkan tombol tutup",
+                        checked = cfg.hideChatContentOnLockscreen,
+                        onCheckedChange = { checked ->
+                            IslandPreferences.update(context) { it.copy(hideChatContentOnLockscreen = checked) }
                         }
                     )
                     ToggleRow(

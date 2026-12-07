@@ -27,6 +27,8 @@ object IslandPreferences {
     private const val KEY_ENABLE_ONGOING = "enable_ongoing"
     private const val KEY_AUTO_EXPAND_CHAT = "auto_expand_chat"
     private const val KEY_AUTO_COLLAPSE_SEC = "auto_collapse_sec"
+    private const val KEY_HIDE_CHAT_LOCKSCREEN = "hide_chat_lockscreen"
+    private const val KEY_PAUSED_MUSIC_TIMEOUT_SEC = "paused_music_timeout_sec"
     private const val KEY_FILTER_CHAT_PACKAGES = "filter_chat_packages"
     private const val KEY_ALLOWED_CHAT_PACKAGES = "allowed_chat_packages"
     private const val KEY_CUTOUT_AUTO_CALIBRATED = "cutout_auto_calibrated"
@@ -79,6 +81,8 @@ object IslandPreferences {
             enableOngoing = sp.getBoolean(KEY_ENABLE_ONGOING, true),
             autoExpandOnChat = sp.getBoolean(KEY_AUTO_EXPAND_CHAT, false),
             autoCollapseSeconds = sp.getInt(KEY_AUTO_COLLAPSE_SEC, 5),
+            hideChatContentOnLockscreen = sp.getBoolean(KEY_HIDE_CHAT_LOCKSCREEN, true),
+            pausedMusicTimeoutSeconds = sp.getInt(KEY_PAUSED_MUSIC_TIMEOUT_SEC, 20),
             filterChatPackages = sp.getBoolean(KEY_FILTER_CHAT_PACKAGES, true),
             allowedChatPackages = savedPackages?.toSet() ?: IslandStyleConfig.DEFAULT_CHAT_PACKAGES,
             cutoutAutoCalibrated = sp.getBoolean(KEY_CUTOUT_AUTO_CALIBRATED, false)
@@ -106,6 +110,8 @@ object IslandPreferences {
             putBoolean(KEY_ENABLE_ONGOING, updated.enableOngoing)
             putBoolean(KEY_AUTO_EXPAND_CHAT, updated.autoExpandOnChat)
             putInt(KEY_AUTO_COLLAPSE_SEC, updated.autoCollapseSeconds)
+            putBoolean(KEY_HIDE_CHAT_LOCKSCREEN, updated.hideChatContentOnLockscreen)
+            putInt(KEY_PAUSED_MUSIC_TIMEOUT_SEC, updated.pausedMusicTimeoutSeconds)
             putBoolean(KEY_FILTER_CHAT_PACKAGES, updated.filterChatPackages)
             putStringSet(KEY_ALLOWED_CHAT_PACKAGES, updated.allowedChatPackages.toSet())
             putBoolean(KEY_CUTOUT_AUTO_CALIBRATED, updated.cutoutAutoCalibrated)

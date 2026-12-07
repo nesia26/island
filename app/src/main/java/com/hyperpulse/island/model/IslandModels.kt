@@ -30,6 +30,7 @@ sealed interface IslandActivity {
         val albumArt: Bitmap? = null,
         val accentColorArgb: Long = 0xFF38BDF8L,
         val sessionActivity: PendingIntent? = null,
+        val pausedAutoHideAtElapsedMs: Long? = null,
         val isDemo: Boolean = false
     ) : IslandActivity
 
@@ -72,6 +73,7 @@ sealed interface IslandActivity {
         val contentIntent: PendingIntent? = null,
         val actions: List<NotificationActionItem> = emptyList(),
         val replyAction: NotificationActionItem? = null,
+        val expiresAtElapsedMs: Long? = null,
         val isCall: Boolean = false,
         val isDemo: Boolean = false
     ) : IslandActivity
@@ -109,6 +111,8 @@ data class IslandStyleConfig(
     val enableOngoing: Boolean = true,
     val autoExpandOnChat: Boolean = false,
     val autoCollapseSeconds: Int = 5,
+    val hideChatContentOnLockscreen: Boolean = true,
+    val pausedMusicTimeoutSeconds: Int = 20,
     val filterChatPackages: Boolean = true,
     val allowedChatPackages: Set<String> = DEFAULT_CHAT_PACKAGES,
     val cutoutAutoCalibrated: Boolean = false
@@ -140,14 +144,18 @@ data class IslandUiState(
 )
 
 data class PermissionSnapshot(
+    val overlayServiceRunning: Boolean = false,
     val accessibilityEnabled: Boolean = false,
     val notificationListenerEnabled: Boolean = false,
     val overlayPermissionGranted: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
     val postNotificationsGranted: Boolean = true
 ) {
+    val activeOverlayReady: Boolean
+        get() = overlayPermissionGranted || accessibilityEnabled
+
     val coreReady: Boolean
-        get() = accessibilityEnabled && notificationListenerEnabled
+        get() = activeOverlayReady && notificationListenerEnabled
 }
 
 data class AppFilterPreset(
