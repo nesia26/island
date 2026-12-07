@@ -649,6 +649,7 @@ private fun ExpandedMediaCard(
     nowElapsedMs: Long,
     accent: Color
 ) {
+    val context = LocalContext.current
     val livePos = computeMediaPositionMs(media, nowElapsedMs)
     val duration = media.durationMs.coerceAtLeast(1L)
     var userDragging by remember { mutableStateOf(false) }
@@ -1531,7 +1532,7 @@ private fun openPrimarySourceApp(context: android.content.Context, primary: Isla
     if (primary == null) return false
     val isDemoItem = when (primary) {
         is IslandActivity.Media -> primary.isDemo
-        is IslandActivity.Timer -> primary.isDemo
+        is IslandActivity.Timer -> primary.isBuiltIn
         is IslandActivity.ChatNotification -> primary.isDemo
         else -> false
     }
