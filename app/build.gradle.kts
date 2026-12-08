@@ -12,8 +12,8 @@ android {
         applicationId = "com.hyperpulse.island"
         minSdk = 31
         targetSdk = 34
-        versionCode = 17
-        versionName = "1.4.2"
+        versionCode = 18
+        versionName = "1.4.3"
 
         vectorDrawables {
             useSupportLibrary = true

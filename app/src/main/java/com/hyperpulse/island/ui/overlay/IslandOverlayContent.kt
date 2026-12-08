@@ -29,6 +29,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -49,6 +50,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -184,7 +186,7 @@ fun IslandOverlayContent() {
     }
 
     val showingIdleHub = primary == null || showHubWhileActive
-    val showBottomSwitcher = primary != null && (ui.activities.size > 1 || cfg.showIdlePill)
+    val showBottomSwitcher = primary != null || cfg.showIdlePill
 
     val collapsedWidth = when (primary) {
         is IslandActivity.Media -> 176.dp + extraGap
@@ -196,7 +198,7 @@ fun IslandOverlayContent() {
     }
 
     val expandedHeight = if (showingIdleHub) {
-        val hubBase = if (idleTab == 1 || isShortcutPickerOpen) 250.dp else 172.dp
+        val hubBase = if (idleTab == 1 || isShortcutPickerOpen) 250.dp else 164.dp
         if (showBottomSwitcher) hubBase + 28.dp else hubBase
     } else {
         when (primary) {
@@ -208,7 +210,7 @@ fun IslandOverlayContent() {
                 if (showBottomSwitcher) base + 28.dp else base
             }
             is IslandActivity.OngoingTask -> if (showBottomSwitcher) 168.dp else 138.dp
-            null -> 172.dp
+            null -> 192.dp
         }
     }
 
@@ -228,7 +230,13 @@ fun IslandOverlayContent() {
         label = "islandCorner"
     )
 
-    val accentColor = remember(primary) { resolveAccentColor(primary) }
+    val accentColor = remember(primary, showingIdleHub, idleTab) {
+        when {
+            showingIdleHub && idleTab == 1 -> Color(0xFF34D399)
+            showingIdleHub -> Color(0xFF38BDF8)
+            else -> resolveAccentColor(primary)
+        }
+    }
     val showDualMini = !ui.isExpanded && secondary != null && cfg.enableDualPill
     val maskLockedChat = isDeviceLocked && cfg.hideChatContentOnLockscreen
 
@@ -897,7 +905,6 @@ private fun ExpandedCardContent(
                     shortcutPackages = shortcutPackages,
                     historyItems = historyItems,
                     activeTab = idleTab,
-                    onTabChange = onIdleTabChange,
                     maskLockedChat = maskLockedChat,
                     isPickerOpen = isShortcutPickerOpen,
                     onPickerToggle = onShortcutPickerToggle
@@ -914,17 +921,27 @@ private fun ExpandedCardContent(
             }
         }
 
-        if (showBottomSwitcher && primary != null) {
+        if (showBottomSwitcher) {
             Spacer(modifier = Modifier.height(6.dp))
             MultiActivitySwitcher(
                 activities = allActivities,
-                selectedId = primary.id,
-                showingHub = showHubWhileActive,
+                selectedId = primary?.id,
+                showingHub = showingHub,
+                idleTab = idleTab,
+                historyCount = historyItems.size,
                 onSelectActivity = { actId ->
+                    onShortcutPickerToggle(false)
                     onToggleHubWhileActive(false)
                     IslandRepository.selectActivity(actId)
                 },
-                onSelectHub = {
+                onSelectShortcut = {
+                    onShortcutPickerToggle(false)
+                    onIdleTabChange(0)
+                    onToggleHubWhileActive(true)
+                },
+                onSelectNotif = {
+                    onShortcutPickerToggle(false)
+                    onIdleTabChange(1)
                     onToggleHubWhileActive(true)
                 }
             )
@@ -1603,13 +1620,23 @@ private fun ExpandedOngoingCard(
 @Composable
 private fun MultiActivitySwitcher(
     activities: List<IslandActivity>,
-    selectedId: String,
+    selectedId: String?,
     showingHub: Boolean,
+    idleTab: Int,
+    historyCount: Int,
     onSelectActivity: (String) -> Unit,
-    onSelectHub: () -> Unit
+    onSelectShortcut: () -> Unit,
+    onSelectNotif: () -> Unit
 ) {
+    val shortcutSelected = showingHub && idleTab == 0
+    val notifSelected = showingHub && idleTab == 1
+    val shortcutAccent = Color(0xFF38BDF8)
+    val notifAccent = Color(0xFF34D399)
+
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1645,24 +1672,44 @@ private fun MultiActivitySwitcher(
             }
         }
 
-        val hubAccent = Color(0xFF38BDF8)
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (showingHub) hubAccent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
+                .background(if (shortcutSelected) shortcutAccent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
                 .border(
                     width = 1.dp,
-                    color = if (showingHub) hubAccent.copy(alpha = 0.7f) else Color.Transparent,
+                    color = if (shortcutSelected) shortcutAccent.copy(alpha = 0.7f) else Color.Transparent,
                     shape = RoundedCornerShape(10.dp)
                 )
-                .clickable(onClick = onSelectHub)
+                .clickable(onClick = onSelectShortcut)
                 .padding(horizontal = 9.dp, vertical = 4.dp)
         ) {
             Text(
-                text = "Shortcut • Notif",
-                color = if (showingHub) Color.White else Color.White.copy(alpha = 0.75f),
+                text = "Shortcut",
+                color = if (shortcutSelected) Color.White else Color.White.copy(alpha = 0.75f),
                 fontSize = 11.sp,
-                fontWeight = if (showingHub) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (shortcutSelected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (notifSelected) notifAccent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
+                .border(
+                    width = 1.dp,
+                    color = if (notifSelected) notifAccent.copy(alpha = 0.7f) else Color.Transparent,
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .clickable(onClick = onSelectNotif)
+                .padding(horizontal = 9.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = if (historyCount > 0) "Notif ($historyCount)" else "Notif",
+                color = if (notifSelected) Color.White else Color.White.copy(alpha = 0.75f),
+                fontSize = 11.sp,
+                fontWeight = if (notifSelected) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1
             )
         }
@@ -2033,7 +2080,6 @@ private fun ExpandedIdleCard(
     shortcutPackages: List<String>,
     historyItems: List<NotificationHistoryEntry>,
     activeTab: Int,
-    onTabChange: (Int) -> Unit,
     maskLockedChat: Boolean,
     isPickerOpen: Boolean,
     onPickerToggle: (Boolean) -> Unit
@@ -2110,27 +2156,18 @@ private fun ExpandedIdleCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 } else {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.07f))
-                            .padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        HubTabChip(
-                            label = "Shortcut",
-                            selected = activeTab == 0,
-                            accent = cyan,
-                            onClick = { onTabChange(0) }
-                        )
-                        HubTabChip(
-                            label = "Riwayat (${historyItems.size})",
-                            selected = activeTab == 1,
-                            accent = emerald,
-                            onClick = { onTabChange(1) }
-                        )
-                    }
+                    Text(
+                        text = when {
+                            activeTab == 1 && historyItems.isNotEmpty() -> "Notifikasi (${historyItems.size})"
+                            activeTab == 1 -> "Notifikasi"
+                            else -> "Shortcut"
+                        },
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -2499,31 +2536,6 @@ private fun ShortcutIconGraphic(app: ShortcutAppInfo, size: Dp) {
                 fontWeight = FontWeight.Bold
             )
         }
-    }
-}
-
-@Composable
-private fun HubTabChip(
-    label: String,
-    selected: Boolean,
-    accent: Color,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) accent.copy(alpha = 0.25f) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1
-        )
     }
 }
 

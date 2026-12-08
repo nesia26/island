@@ -79,8 +79,8 @@ jobs:
       - name: Publish Release APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.2
-          name: HyperPulse Island v1.4.2 (Release R8 APK)
+          tag_name: v1.4.3
+          name: HyperPulse Island v1.4.3 (Release R8 APK)
           prerelease: true
           files: app/build/outputs/apk/release/app-release.apk
         env:
