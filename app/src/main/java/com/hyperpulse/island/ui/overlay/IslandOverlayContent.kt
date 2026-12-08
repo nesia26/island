@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -60,13 +61,13 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsNone
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -91,6 +92,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,8 +115,10 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -272,6 +277,7 @@ fun IslandOverlayContent() {
                         if (!maskLockedChat && cfg.tapNotifOpensDirectly) {
                             val opened = openPrimarySourceApp(context, primary)
                             if (opened && primary is IslandActivity.ChatNotification && !primary.isCall) {
+                                IslandRepository.removeNotificationHistoryForChat(primary)
                                 IslandRepository.dismissPrimary()
                             } else if (!opened) {
                                 IslandRepository.setExpanded(true)
@@ -305,7 +311,11 @@ fun IslandOverlayContent() {
                             // Since 1-tap opens app directly, long-press lets user inspect/reply in expanded card
                             IslandRepository.setExpanded(true)
                         } else if (!maskLockedChat) {
-                            openPrimarySourceApp(context, primary)
+                            val opened = openPrimarySourceApp(context, primary)
+                            if (opened && primary is IslandActivity.ChatNotification && !primary.isCall) {
+                                IslandRepository.removeNotificationHistoryForChat(primary)
+                                IslandRepository.dismissPrimary()
+                            }
                         }
                     }
                     is IslandActivity.Media, is IslandActivity.Timer -> {
@@ -411,6 +421,7 @@ private fun IslandMainCapsule(
             var maxAbsDy = 0f
             var longPressTriggered = false
             var gestureHandled = false
+            var childConsumedMove = false
             val startTime = SystemClock.uptimeMillis()
 
             try {
@@ -440,6 +451,9 @@ private fun IslandMainCapsule(
                     }
 
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) {
+                        childConsumedMove = true
+                    }
                     val dx = change.position.x - startX
                     val dy = change.position.y - startY
                     if (kotlin.math.abs(dx) > maxAbsDx) maxAbsDx = kotlin.math.abs(dx)
@@ -454,7 +468,7 @@ private fun IslandMainCapsule(
                     }
 
                     // Flick-up slightly on expanded card immediately collapses it cleanly
-                    if (isExpanded && !gestureHandled && !change.isConsumed &&
+                    if (isExpanded && !gestureHandled && !change.isConsumed && !childConsumedMove &&
                         dy <= -flickUpCollapsePx && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.1f
                     ) {
                         gestureHandled = true
@@ -462,7 +476,7 @@ private fun IslandMainCapsule(
                     }
 
                     if (!change.pressed) {
-                        if (!change.isConsumed && !longPressTriggered && !gestureHandled) {
+                        if (!change.isConsumed && !childConsumedMove && !longPressTriggered && !gestureHandled) {
                             if (maxAbsDx >= horizontalSwipePx && maxAbsDx > maxAbsDy * 1.15f) {
                                 if (isExpanded) {
                                     IslandRepository.setExpanded(false)
@@ -1452,7 +1466,11 @@ private fun ExpandedChatCard(
 
             FilledTonalButton(
                 onClick = {
-                    openPrimarySourceApp(context, chat)
+                    val opened = openPrimarySourceApp(context, chat)
+                    if (opened && !chat.isCall) {
+                        IslandRepository.removeNotificationHistoryForChat(chat)
+                        IslandRepository.dismissPrimary()
+                    }
                     IslandRepository.setExpanded(false)
                 },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -2320,7 +2338,7 @@ private fun ExpandedIdleCard(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            text = "10 notifikasi terbaru akan otomatis tersimpan di sini",
+                            text = "Ketuk untuk buka & hapus • Geser item untuk hapus",
                             color = Color.White.copy(alpha = 0.52f),
                             fontSize = 10.sp
                         )
@@ -2337,9 +2355,14 @@ private fun ExpandedIdleCard(
                     items(historyItems, key = { it.id }) { entry ->
                         NotificationHistoryRow(
                             entry = entry,
+                            modifier = Modifier.animateItem(),
                             onClick = {
                                 openNotificationHistoryEntry(context, entry)
+                                IslandRepository.removeNotificationHistory(entry, dismissMatchingActiveChat = true)
                                 IslandRepository.setExpanded(false)
+                            },
+                            onDismiss = {
+                                IslandRepository.removeNotificationHistory(entry, dismissMatchingActiveChat = true)
                             }
                         )
                     }
@@ -2507,66 +2530,239 @@ private fun HubTabChip(
 @Composable
 private fun NotificationHistoryRow(
     entry: NotificationHistoryEntry,
-    onClick: () -> Unit
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onDismiss: () -> Unit
 ) {
     val accent = remember(entry.accentColorArgb) { Color(entry.accentColorArgb) }
     val timeLabel = remember(entry.timestampMs) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(entry.timestampMs))
     }
+    val density = LocalDensity.current
+    val dismissThresholdPx = remember(density) { with(density) { 68.dp.toPx() } }
+    val offsetX = remember(entry.id) { Animatable(0f) }
+    var rowWidthPx by remember { mutableFloatStateOf(0f) }
+    var isPressed by remember { mutableStateOf(false) }
+    var isDismissedState by remember(entry.id) { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 700f),
+        label = "historyRowPressScale"
+    )
+    val scope = rememberCoroutineScope()
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
 
-    Row(
-        modifier = Modifier
+    val slidePx = offsetX.value
+    val absSlide = kotlin.math.abs(slidePx)
+
+    Box(
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.07f))
-            .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .onSizeChanged { rowWidthPx = it.width.toFloat() }
     ) {
-        AlbumArtThumb(bitmap = entry.icon, accent = accent, size = 32.dp, corner = 10.dp)
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = entry.appName,
-                    color = accent,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Text(
-                    text = " • $timeLabel",
-                    color = Color.White.copy(alpha = 0.50f),
-                    fontSize = 10.sp,
-                    maxLines = 1
+        if (absSlide > 2f) {
+            val progress = (absSlide / dismissThresholdPx).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color(0xFFF43F5E).copy(alpha = 0.10f + 0.24f * progress))
+                    .padding(horizontal = 14.dp),
+                contentAlignment = if (slidePx > 0f) Alignment.CenterStart else Alignment.CenterEnd
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Hapus notifikasi",
+                    tint = Color(0xFFFDA4AF).copy(alpha = 0.45f + 0.55f * progress),
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer {
+                            val iconScale = 0.8f + 0.25f * progress
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
                 )
             }
-            Text(
-                text = entry.senderOrTitle,
-                color = Color.White,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = entry.message,
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
-        Spacer(modifier = Modifier.width(6.dp))
-        Icon(
-            imageVector = Icons.Rounded.OpenInNew,
-            contentDescription = "Buka notifikasi",
-            tint = accent.copy(alpha = 0.85f),
-            modifier = Modifier.size(15.dp)
-        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationX = offsetX.value
+                    scaleX = pressScale
+                    scaleY = pressScale
+                    if (rowWidthPx > 1f && absSlide > 1f) {
+                        alpha = (1f - (absSlide / (rowWidthPx * 0.95f))).coerceIn(0.12f, 1f)
+                    }
+                }
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF151922))
+                .border(0.8.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(14.dp))
+                .pointerInput(entry.id) {
+                    val touchSlop = viewConfiguration.touchSlop
+                    val dismissVelPxPerSec = 520.dp.toPx()
+                    awaitEachGesture {
+                        if (isDismissedState) return@awaitEachGesture
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (offsetX.isRunning) offsetX.stop()
+                        isPressed = true
+                        var totalDx = 0f
+                        var totalDy = 0f
+                        var isHorizontal = false
+                        var handledRelease = false
+                        var prevTimeMs = down.uptimeMillis
+                        var smoothedVx = 0f
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+
+                                if (!change.pressed) {
+                                    isPressed = false
+                                    if (isHorizontal) {
+                                        change.consume()
+                                        handledRelease = true
+                                        val ageMs = change.uptimeMillis - prevTimeMs
+                                        val effectiveVx = if (ageMs <= 90L) smoothedVx else 0f
+                                        val current = offsetX.value
+                                        val targetWidth = rowWidthPx.takeIf { it > 1f }
+                                            ?: size.width.toFloat().coerceAtLeast(300f)
+                                        val shouldDismiss = kotlin.math.abs(current) >= dismissThresholdPx ||
+                                            (kotlin.math.abs(effectiveVx) >= dismissVelPxPerSec &&
+                                                ((effectiveVx > 0f && current > 12f) || (effectiveVx < 0f && current < -12f)))
+                                        if (shouldDismiss) {
+                                            isDismissedState = true
+                                            val exitX = if (current >= 0f) targetWidth else -targetWidth
+                                            scope.launch {
+                                                offsetX.animateTo(
+                                                    targetValue = exitX,
+                                                    animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)
+                                                )
+                                                currentOnDismiss()
+                                            }
+                                        } else {
+                                            scope.launch {
+                                                offsetX.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 580f)
+                                                )
+                                            }
+                                        }
+                                    } else if (!change.isConsumed &&
+                                        kotlin.math.abs(totalDx) < touchSlop &&
+                                        kotlin.math.abs(totalDy) < touchSlop
+                                    ) {
+                                        change.consume()
+                                        currentOnClick()
+                                    }
+                                    break
+                                }
+
+                                val delta = change.position - change.previousPosition
+                                totalDx += delta.x
+                                totalDy += delta.y
+
+                                val nowMs = change.uptimeMillis
+                                if (nowMs > prevTimeMs) {
+                                    val dtMs = (nowMs - prevTimeMs).coerceAtLeast(1L)
+                                    val instVx = delta.x * 1000f / dtMs
+                                    smoothedVx = smoothedVx * 0.45f + instVx * 0.55f
+                                    prevTimeMs = nowMs
+                                }
+
+                                if (!isHorizontal) {
+                                    if (change.isConsumed) {
+                                        isPressed = false
+                                        break
+                                    }
+                                    if (kotlin.math.abs(totalDx) > touchSlop &&
+                                        kotlin.math.abs(totalDx) > kotlin.math.abs(totalDy) * 1.15f
+                                    ) {
+                                        isHorizontal = true
+                                        isPressed = false
+                                        change.consume()
+                                        offsetX.snapTo(offsetX.value + totalDx)
+                                    } else if (kotlin.math.abs(totalDy) > touchSlop &&
+                                        kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx) * 1.15f
+                                    ) {
+                                        isPressed = false
+                                        break
+                                    }
+                                } else {
+                                    change.consume()
+                                    offsetX.snapTo(offsetX.value + delta.x)
+                                }
+                            }
+                        } finally {
+                            isPressed = false
+                            if (isHorizontal && !handledRelease && !isDismissedState) {
+                                scope.launch {
+                                    offsetX.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 580f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AlbumArtThumb(bitmap = entry.icon, accent = accent, size = 30.dp, corner = 9.dp)
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = entry.senderOrTitle,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    if (!entry.senderOrTitle.equals(entry.appName, ignoreCase = true)) {
+                        Text(
+                            text = entry.appName,
+                            color = accent.copy(alpha = 0.90f),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 76.dp)
+                        )
+                        Text(
+                            text = " · $timeLabel",
+                            color = Color.White.copy(alpha = 0.45f),
+                            fontSize = 10.sp,
+                            maxLines = 1
+                        )
+                    } else {
+                        Text(
+                            text = timeLabel,
+                            color = Color.White.copy(alpha = 0.45f),
+                            fontSize = 10.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Text(
+                    text = entry.message,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 

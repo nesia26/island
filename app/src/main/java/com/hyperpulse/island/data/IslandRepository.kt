@@ -81,6 +81,49 @@ object IslandRepository {
     }
 
     @Synchronized
+    fun removeNotificationHistory(
+        entry: NotificationHistoryEntry,
+        dismissMatchingActiveChat: Boolean = false
+    ) {
+        if (notificationHistoryList.removeAll { it.id == entry.id }) {
+            _notificationHistory.value = notificationHistoryList.toList()
+        }
+        if (dismissMatchingActiveChat) {
+            val activeId = if (entry.isDemo) "demo_chat" else "chat_${entry.sbnKey}"
+            val existing = activityMap[activeId] as? IslandActivity.ChatNotification
+            if (existing != null && !existing.isCall && existing.timestampMs == entry.timestampMs) {
+                dismissedChatSignatures[activeId] = "${existing.timestampMs}_${existing.message.hashCode()}"
+                activityMap.remove(activeId)
+                recomputeState()
+            }
+        }
+    }
+
+    @Synchronized
+    fun removeNotificationHistoryBySbnKey(sbnKey: String) {
+        if (notificationHistoryList.removeAll { it.sbnKey == sbnKey }) {
+            _notificationHistory.value = notificationHistoryList.toList()
+        }
+    }
+
+    @Synchronized
+    fun removeNotificationHistoryForChat(chat: IslandActivity.ChatNotification) {
+        val rawSbnKey = chat.id.removePrefix("chat_")
+        val removed = notificationHistoryList.removeAll { entry ->
+            (chat.isDemo && entry.isDemo) ||
+                (!chat.isDemo && (
+                    entry.sbnKey == rawSbnKey ||
+                        (entry.packageName == chat.packageName &&
+                            entry.timestampMs == chat.timestampMs &&
+                            entry.message == chat.message)
+                    ))
+        }
+        if (removed) {
+            _notificationHistory.value = notificationHistoryList.toList()
+        }
+    }
+
+    @Synchronized
     fun clearNotificationHistory() {
         notificationHistoryList.clear()
         _notificationHistory.value = emptyList()

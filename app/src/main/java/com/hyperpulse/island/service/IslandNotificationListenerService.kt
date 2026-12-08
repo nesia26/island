@@ -135,6 +135,9 @@ class IslandNotificationListenerService : NotificationListenerService() {
             return
         }
         lastSeenSignatureByKey.remove(sbn.key)
+        if (reason == REASON_CLICK) {
+            IslandRepository.removeNotificationHistoryBySbnKey(sbn.key)
+        }
         IslandRepository.removeById("timer_${sbn.key}")
         IslandRepository.removeById("chat_${sbn.key}")
         IslandRepository.removeById("task_${sbn.key}")
