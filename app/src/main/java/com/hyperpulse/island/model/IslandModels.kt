@@ -173,3 +173,18 @@ data class AppFilterPreset(
     val displayName: String,
     val category: String
 )
+
+data class NotificationHistoryEntry(
+    val id: String,
+    val sbnKey: String,
+    val packageName: String,
+    val appName: String,
+    val senderOrTitle: String,
+    val message: String,
+    val timestampMs: Long,
+    val icon: Bitmap? = null,
+    val accentColorArgb: Long = 0xFF38BDF8L,
+    val contentIntent: PendingIntent? = null,
+    val isChat: Boolean = false,
+    val isDemo: Boolean = false
+)

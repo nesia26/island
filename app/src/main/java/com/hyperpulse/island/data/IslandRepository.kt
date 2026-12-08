@@ -5,6 +5,7 @@ import android.os.SystemClock
 import com.hyperpulse.island.model.IslandActivity
 import com.hyperpulse.island.model.IslandUiState
 import com.hyperpulse.island.model.NotificationActionItem
+import com.hyperpulse.island.model.NotificationHistoryEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,8 +30,14 @@ object IslandRepository {
     private var chargingSplashJob: Job? = null
     private var builtInTimerJob: Job? = null
 
+    private const val MAX_NOTIFICATION_HISTORY = 10
+    private val notificationHistoryList = ArrayList<NotificationHistoryEntry>()
+
     private val _uiState = MutableStateFlow(IslandUiState())
     val uiState: StateFlow<IslandUiState> = _uiState.asStateFlow()
+
+    private val _notificationHistory = MutableStateFlow<List<NotificationHistoryEntry>>(emptyList())
+    val notificationHistory: StateFlow<List<NotificationHistoryEntry>> = _notificationHistory.asStateFlow()
 
     private val _isDeviceLocked = MutableStateFlow(false)
     val isDeviceLocked: StateFlow<Boolean> = _isDeviceLocked.asStateFlow()
@@ -54,6 +61,29 @@ object IslandRepository {
                 setReplying(false)
             }
         }
+    }
+
+    @Synchronized
+    fun recordNotificationHistory(entry: NotificationHistoryEntry) {
+        notificationHistoryList.removeAll { existing ->
+            existing.id == entry.id ||
+                (existing.sbnKey == entry.sbnKey && existing.message == entry.message) ||
+                (existing.packageName == entry.packageName &&
+                    existing.senderOrTitle == entry.senderOrTitle &&
+                    existing.message == entry.message &&
+                    kotlin.math.abs(existing.timestampMs - entry.timestampMs) <= 2500L)
+        }
+        notificationHistoryList.add(0, entry)
+        while (notificationHistoryList.size > MAX_NOTIFICATION_HISTORY) {
+            notificationHistoryList.removeAt(notificationHistoryList.lastIndex)
+        }
+        _notificationHistory.value = notificationHistoryList.toList()
+    }
+
+    @Synchronized
+    fun clearNotificationHistory() {
+        notificationHistoryList.clear()
+        _notificationHistory.value = emptyList()
     }
 
     @Synchronized
@@ -557,6 +587,20 @@ object IslandRepository {
             ),
             isDemo = true
         )
+        recordNotificationHistory(
+            NotificationHistoryEntry(
+                id = "demo_chat_${demoChat.timestampMs}",
+                sbnKey = demoChat.id,
+                packageName = demoChat.packageName,
+                appName = demoChat.appName,
+                senderOrTitle = demoChat.sender,
+                message = demoChat.message,
+                timestampMs = demoChat.timestampMs,
+                accentColorArgb = demoChat.accentColorArgb,
+                isChat = true,
+                isDemo = true
+            )
+        )
         upsertChatNotification(demoChat)
     }
 
@@ -581,6 +625,9 @@ object IslandRepository {
         toRemove.forEach { removeById(it) }
         if (hotspotNotificationKey == "demo_hotspot") {
             setHotspotFromNotification("demo_hotspot", active = false)
+        }
+        if (notificationHistoryList.removeAll { it.isDemo }) {
+            _notificationHistory.value = notificationHistoryList.toList()
         }
     }
 

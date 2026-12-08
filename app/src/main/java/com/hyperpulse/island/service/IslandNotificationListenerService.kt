@@ -12,6 +12,7 @@ import com.hyperpulse.island.data.IslandRepository
 import com.hyperpulse.island.model.IslandActivity
 import com.hyperpulse.island.model.IslandStyleConfig
 import com.hyperpulse.island.model.NotificationActionItem
+import com.hyperpulse.island.model.NotificationHistoryEntry
 import com.hyperpulse.island.system.BitmapUtils
 import com.hyperpulse.island.system.MediaSessionObserver
 import com.hyperpulse.island.system.PermissionHelper
@@ -312,9 +313,8 @@ class IslandNotificationListenerService : NotificationListenerService() {
             }
         }
 
-        // 5. Chat & Important Notifications (temporary auto-dismissing heads-up)
+        // 5. Chat & Important Notifications (temporary auto-dismissing heads-up + 10-item history)
         if (isInitialScan) return
-        if (!cfg.enableChat) return
         if (isOngoing) return
         if (sbn.packageName in BLOCKED_SYSTEM_PACKAGES) return
 
@@ -331,7 +331,10 @@ class IslandNotificationListenerService : NotificationListenerService() {
             (sbn.packageName in cfg.allowedChatPackages) ||
             isMessaging
 
-        if (!allowedByWhitelist) return
+        if (!cfg.enableChat || !allowedByWhitelist) {
+            recordGeneralNotificationHistory(sbn, notification, extras, title, subtitle)
+            return
+        }
         val published = publishChatOrCall(sbn, notification, extras, isCall = false)
 
         if (published && cfg.cancelSystemNotifOnIsland && isConnected) {
@@ -340,6 +343,40 @@ class IslandNotificationListenerService : NotificationListenerService() {
             runCatching { cancelNotification(sbn.key) }
                 .onFailure { selfCanceledKeys.remove(sbn.key) }
         }
+    }
+
+    private fun recordGeneralNotificationHistory(
+        sbn: StatusBarNotification,
+        notification: Notification,
+        extras: Bundle,
+        fallbackTitle: String,
+        fallbackText: String
+    ) {
+        val (parsedSender, parsedMessage) = extractSenderAndMessage(sbn.packageName, extras)
+        val sender = parsedSender.ifBlank { fallbackTitle }.trim()
+        val body = parsedMessage.ifBlank { fallbackText }.trim()
+        if (sender.isBlank() && body.isBlank()) return
+
+        val historyKey = "hist_${sbn.key}_${sbn.postTime}"
+        val iconBmp = BitmapUtils.iconToBitmap(this, notification.getLargeIcon() ?: notification.smallIcon, 72)
+        val accent = BitmapUtils.extractAccentColor(iconBmp, 0xFF38BDF8L)
+        val appLabel = resolveAppName(sbn.packageName)
+
+        IslandRepository.recordNotificationHistory(
+            NotificationHistoryEntry(
+                id = historyKey,
+                sbnKey = sbn.key,
+                packageName = sbn.packageName,
+                appName = appLabel,
+                senderOrTitle = sender.ifBlank { appLabel },
+                message = body.ifBlank { "Notifikasi baru" },
+                timestampMs = sbn.postTime,
+                icon = iconBmp,
+                accentColorArgb = accent,
+                contentIntent = notification.contentIntent,
+                isChat = false
+            )
+        )
     }
 
     private fun isHotspotNotification(pkg: String, combinedLower: String): Boolean {
@@ -399,13 +436,33 @@ class IslandNotificationListenerService : NotificationListenerService() {
         val replyAction = allActions.firstOrNull { it.remoteInputs.isNotEmpty() }
         val nonReplyActions = allActions.filter { it.remoteInputs.isEmpty() }.take(2)
 
+        val appLabel = resolveAppName(sbn.packageName)
+        val resolvedSender = sender.ifBlank { appLabel }
+        val resolvedMessage = message.ifBlank { if (isCall) "Panggilan berlangsung / masuk" else "Pesan baru" }
+
+        IslandRepository.recordNotificationHistory(
+            NotificationHistoryEntry(
+                id = "hist_${sbn.key}_${sbn.postTime}",
+                sbnKey = sbn.key,
+                packageName = sbn.packageName,
+                appName = appLabel,
+                senderOrTitle = resolvedSender,
+                message = resolvedMessage,
+                timestampMs = sbn.postTime,
+                icon = largeBmp ?: smallBmp,
+                accentColorArgb = accent,
+                contentIntent = notification.contentIntent,
+                isChat = true
+            )
+        )
+
         IslandRepository.upsertChatNotification(
             IslandActivity.ChatNotification(
                 id = chatId,
                 packageName = sbn.packageName,
-                appName = resolveAppName(sbn.packageName),
-                sender = sender.ifBlank { resolveAppName(sbn.packageName) },
-                message = message.ifBlank { if (isCall) "Panggilan berlangsung / masuk" else "Pesan baru" },
+                appName = appLabel,
+                sender = resolvedSender,
+                message = resolvedMessage,
                 timestampMs = sbn.postTime,
                 avatar = largeBmp,
                 appIcon = smallBmp,

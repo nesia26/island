@@ -265,7 +265,7 @@ class OverlayWindowController(
             WindowMode.EXPANDED -> {
                 container.visibility = View.VISIBLE
                 targetW = (screenWidthPx - dpToPx(20f)).coerceAtLeast(dpToPx(300f))
-                targetH = dpToPx(276f)
+                targetH = dpToPx(296f)
             }
         }
 

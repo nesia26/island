@@ -2,6 +2,7 @@ package com.hyperpulse.island.ui.overlay
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -28,6 +29,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -59,9 +61,12 @@ import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -82,6 +87,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,17 +125,21 @@ import com.hyperpulse.island.data.IslandPreferences
 import com.hyperpulse.island.data.IslandRepository
 import com.hyperpulse.island.model.IslandActivity
 import com.hyperpulse.island.model.NotificationActionItem
+import com.hyperpulse.island.model.NotificationHistoryEntry
 import com.hyperpulse.island.system.PermissionHelper
 import com.hyperpulse.island.system.ShortcutAppInfo
 import com.hyperpulse.island.system.ShortcutHelper
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @Composable
 fun IslandOverlayContent() {
     val ui by IslandRepository.uiState.collectAsState()
+    val history by IslandRepository.notificationHistory.collectAsState()
     val cfg by IslandPreferences.config.collectAsState()
     val isDeviceLocked by IslandRepository.isDeviceLocked.collectAsState()
     val context = LocalContext.current
@@ -155,12 +165,21 @@ fun IslandOverlayContent() {
     val expandedWidth = (screenWidthDp - 20.dp).coerceIn(300.dp, 420.dp)
     val extraGap = (cfg.cameraGapDp - 36f).coerceAtLeast(0f).dp
 
+    var idleTab by remember { mutableIntStateOf(0) }
     var isShortcutPickerOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(ui.isExpanded, primary) {
-        if (!ui.isExpanded || primary != null) {
+    var showHubWhileActive by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.isExpanded, primary?.id) {
+        if (!ui.isExpanded) {
             isShortcutPickerOpen = false
+            showHubWhileActive = false
+            idleTab = 0
+        } else if (primary == null) {
+            showHubWhileActive = false
         }
     }
+
+    val showingIdleHub = primary == null || showHubWhileActive
+    val showBottomSwitcher = primary != null && (ui.activities.size > 1 || cfg.showIdlePill)
 
     val collapsedWidth = when (primary) {
         is IslandActivity.Media -> 176.dp + extraGap
@@ -171,16 +190,21 @@ fun IslandOverlayContent() {
         null -> 104.dp + extraGap
     }
 
-    val expandedHeight = when (primary) {
-        is IslandActivity.Media -> if (ui.activities.size > 1) 194.dp else 164.dp
-        is IslandActivity.Timer -> if (ui.activities.size > 1) 168.dp else 138.dp
-        is IslandActivity.Charging -> if (ui.activities.size > 1) 168.dp else 138.dp
-        is IslandActivity.ChatNotification -> {
-            val base = if (ui.isReplying && !isDeviceLocked) 206.dp else 164.dp
-            if (ui.activities.size > 1) base + 28.dp else base
+    val expandedHeight = if (showingIdleHub) {
+        val hubBase = if (idleTab == 1 || isShortcutPickerOpen) 250.dp else 172.dp
+        if (showBottomSwitcher) hubBase + 28.dp else hubBase
+    } else {
+        when (primary) {
+            is IslandActivity.Media -> if (showBottomSwitcher) 194.dp else 164.dp
+            is IslandActivity.Timer -> if (showBottomSwitcher) 168.dp else 138.dp
+            is IslandActivity.Charging -> if (showBottomSwitcher) 168.dp else 138.dp
+            is IslandActivity.ChatNotification -> {
+                val base = if (ui.isReplying && !isDeviceLocked) 206.dp else 164.dp
+                if (showBottomSwitcher) base + 28.dp else base
+            }
+            is IslandActivity.OngoingTask -> if (showBottomSwitcher) 168.dp else 138.dp
+            null -> 172.dp
         }
-        is IslandActivity.OngoingTask -> if (ui.activities.size > 1) 168.dp else 138.dp
-        null -> if (isShortcutPickerOpen) 252.dp else 172.dp
     }
 
     val animWidthState = animateDpAsState(
@@ -225,6 +249,15 @@ fun IslandOverlayContent() {
             cameraGap = cfg.cameraGapDp.dp,
             showIdleEyes = cfg.showIdleEyes,
             shortcutPackages = cfg.shortcutPackages,
+            historyItems = history,
+            idleTab = idleTab,
+            onIdleTabChange = {
+                idleTab = it
+                if (it != 0) isShortcutPickerOpen = false
+            },
+            showHubWhileActive = showHubWhileActive,
+            onToggleHubWhileActive = { showHubWhileActive = it },
+            showBottomSwitcher = showBottomSwitcher,
             isShortcutPickerOpen = isShortcutPickerOpen,
             onShortcutPickerToggle = { isShortcutPickerOpen = it },
             nowElapsedMs = nowElapsedMs,
@@ -321,6 +354,12 @@ private fun IslandMainCapsule(
     cameraGap: Dp,
     showIdleEyes: Boolean,
     shortcutPackages: List<String>,
+    historyItems: List<NotificationHistoryEntry>,
+    idleTab: Int,
+    onIdleTabChange: (Int) -> Unit,
+    showHubWhileActive: Boolean,
+    onToggleHubWhileActive: (Boolean) -> Unit,
+    showBottomSwitcher: Boolean,
     isShortcutPickerOpen: Boolean,
     onShortcutPickerToggle: (Boolean) -> Unit,
     nowElapsedMs: Long,
@@ -347,13 +386,21 @@ private fun IslandMainCapsule(
         label = "islandPressScale"
     )
 
-    val touchModifier = Modifier.pointerInput(primary?.id, isExpanded, isShortcutPickerOpen, isReplying) {
+    val touchModifier = Modifier.pointerInput(
+        primary?.id,
+        isExpanded,
+        isShortcutPickerOpen,
+        isReplying,
+        showHubWhileActive,
+        idleTab
+    ) {
         val horizontalSwipePx = 28.dp.toPx()
         val pullDownExpandPx = 14.dp.toPx()
         val flickUpCollapsePx = 18.dp.toPx()
         val tapMoveLimitPx = 36.dp.toPx()
         val longPressMoveLimitPx = 14.dp.toPx()
         val longPressTimeoutMs = 430L
+        val showingHistoryList = (primary == null || showHubWhileActive) && idleTab == 1
 
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
@@ -424,7 +471,7 @@ private fun IslandMainCapsule(
                                 }
                             } else if (!isExpanded && maxAbsDx < tapMoveLimitPx && maxAbsDy < tapMoveLimitPx) {
                                 onTapCollapsed()
-                            } else if (isExpanded && !isShortcutPickerOpen && !isReplying &&
+                            } else if (isExpanded && !isShortcutPickerOpen && !isReplying && !showingHistoryList &&
                                 maxAbsDx < tapMoveLimitPx && maxAbsDy < tapMoveLimitPx
                             ) {
                                 IslandRepository.setExpanded(false)
@@ -522,6 +569,12 @@ private fun IslandMainCapsule(
                             allActivities = allActivities,
                             showIdleEyes = showIdleEyes,
                             shortcutPackages = shortcutPackages,
+                            historyItems = historyItems,
+                            idleTab = idleTab,
+                            onIdleTabChange = onIdleTabChange,
+                            showHubWhileActive = showHubWhileActive,
+                            onToggleHubWhileActive = onToggleHubWhileActive,
+                            showBottomSwitcher = showBottomSwitcher,
                             isShortcutPickerOpen = isShortcutPickerOpen,
                             onShortcutPickerToggle = onShortcutPickerToggle,
                             nowElapsedMs = nowElapsedMs,
@@ -803,6 +856,12 @@ private fun ExpandedCardContent(
     allActivities: List<IslandActivity>,
     showIdleEyes: Boolean,
     shortcutPackages: List<String>,
+    historyItems: List<NotificationHistoryEntry>,
+    idleTab: Int,
+    onIdleTabChange: (Int) -> Unit,
+    showHubWhileActive: Boolean,
+    onToggleHubWhileActive: (Boolean) -> Unit,
+    showBottomSwitcher: Boolean,
     isShortcutPickerOpen: Boolean,
     onShortcutPickerToggle: (Boolean) -> Unit,
     nowElapsedMs: Long,
@@ -810,21 +869,7 @@ private fun ExpandedCardContent(
     isReplying: Boolean,
     maskLockedChat: Boolean
 ) {
-    if (primary == null) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            ExpandedIdleCard(
-                showIdleEyes = showIdleEyes,
-                shortcutPackages = shortcutPackages,
-                isPickerOpen = isShortcutPickerOpen,
-                onPickerToggle = onShortcutPickerToggle
-            )
-        }
-        return
-    }
+    val showingHub = primary == null || showHubWhileActive
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -832,20 +877,42 @@ private fun ExpandedCardContent(
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Box(modifier = Modifier.weight(1f)) {
-            when (primary) {
-                is IslandActivity.Media -> ExpandedMediaCard(primary, nowElapsedMs, accentColor)
-                is IslandActivity.Timer -> ExpandedTimerCard(primary, nowElapsedMs, accentColor)
-                is IslandActivity.Charging -> ExpandedChargingCard(primary)
-                is IslandActivity.ChatNotification -> ExpandedChatCard(primary, accentColor, isReplying, maskLockedChat)
-                is IslandActivity.OngoingTask -> ExpandedOngoingCard(primary, accentColor)
+            if (showingHub) {
+                ExpandedIdleCard(
+                    showIdleEyes = showIdleEyes,
+                    shortcutPackages = shortcutPackages,
+                    historyItems = historyItems,
+                    activeTab = idleTab,
+                    onTabChange = onIdleTabChange,
+                    maskLockedChat = maskLockedChat,
+                    isPickerOpen = isShortcutPickerOpen,
+                    onPickerToggle = onShortcutPickerToggle
+                )
+            } else {
+                when (primary) {
+                    is IslandActivity.Media -> ExpandedMediaCard(primary, nowElapsedMs, accentColor)
+                    is IslandActivity.Timer -> ExpandedTimerCard(primary, nowElapsedMs, accentColor)
+                    is IslandActivity.Charging -> ExpandedChargingCard(primary)
+                    is IslandActivity.ChatNotification -> ExpandedChatCard(primary, accentColor, isReplying, maskLockedChat)
+                    is IslandActivity.OngoingTask -> ExpandedOngoingCard(primary, accentColor)
+                    null -> Unit
+                }
             }
         }
 
-        if (allActivities.size > 1) {
+        if (showBottomSwitcher && primary != null) {
             Spacer(modifier = Modifier.height(6.dp))
             MultiActivitySwitcher(
                 activities = allActivities,
-                selectedId = primary.id
+                selectedId = primary.id,
+                showingHub = showHubWhileActive,
+                onSelectActivity = { actId ->
+                    onToggleHubWhileActive(false)
+                    IslandRepository.selectActivity(actId)
+                },
+                onSelectHub = {
+                    onToggleHubWhileActive(true)
+                }
             )
         }
     }
@@ -1518,15 +1585,18 @@ private fun ExpandedOngoingCard(
 @Composable
 private fun MultiActivitySwitcher(
     activities: List<IslandActivity>,
-    selectedId: String
+    selectedId: String,
+    showingHub: Boolean,
+    onSelectActivity: (String) -> Unit,
+    onSelectHub: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        activities.take(4).forEach { act ->
-            val selected = act.id == selectedId
+        activities.take(3).forEach { act ->
+            val selected = !showingHub && act.id == selectedId
             val label = when (act) {
                 is IslandActivity.Media -> "Musik"
                 is IslandActivity.Timer -> "Timer"
@@ -1544,16 +1614,39 @@ private fun MultiActivitySwitcher(
                         color = if (selected) accent.copy(alpha = 0.7f) else Color.Transparent,
                         shape = RoundedCornerShape(10.dp)
                     )
-                    .clickable { IslandRepository.selectActivity(act.id) }
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .clickable { onSelectActivity(act.id) }
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
             ) {
                 Text(
                     text = label,
                     color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
                     fontSize = 11.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1
                 )
             }
+        }
+
+        val hubAccent = Color(0xFF38BDF8)
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (showingHub) hubAccent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f))
+                .border(
+                    width = 1.dp,
+                    color = if (showingHub) hubAccent.copy(alpha = 0.7f) else Color.Transparent,
+                    shape = RoundedCornerShape(10.dp)
+                )
+                .clickable(onClick = onSelectHub)
+                .padding(horizontal = 9.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = "Shortcut • Notif",
+                color = if (showingHub) Color.White else Color.White.copy(alpha = 0.75f),
+                fontSize = 11.sp,
+                fontWeight = if (showingHub) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1
+            )
         }
     }
 }
@@ -1746,6 +1839,20 @@ private fun triggerActionItem(context: android.content.Context, action: Notifica
     PermissionHelper.sendPendingIntentBalSafe(context, action.pendingIntent)
 }
 
+private fun openTargetIntentOrPackage(
+    context: android.content.Context,
+    packageName: String,
+    contentIntent: android.app.PendingIntent?
+): Boolean {
+    val popupAllowed = PermissionHelper.isMiuiBackgroundPopupAllowed(context)
+    if (!popupAllowed) {
+        PermissionHelper.notifyBackgroundPopupBlocked(context)
+    }
+    val attempted = PermissionHelper.sendPendingIntentBalSafe(context, contentIntent) ||
+        PermissionHelper.launchPackage(context, packageName)
+    return attempted && popupAllowed
+}
+
 private fun openPrimarySourceApp(context: android.content.Context, primary: IslandActivity?): Boolean {
     if (primary == null) return false
     val isDemoItem = when (primary) {
@@ -1756,26 +1863,24 @@ private fun openPrimarySourceApp(context: android.content.Context, primary: Isla
     }
     if (isDemoItem) return false
 
-    val popupAllowed = PermissionHelper.isMiuiBackgroundPopupAllowed(context)
-    if (!popupAllowed) {
-        PermissionHelper.notifyBackgroundPopupBlocked(context)
-    }
-
-    val attempted = when (primary) {
+    return when (primary) {
         is IslandActivity.Media -> {
-            (IslandRepository.mediaControlsHandler?.openApp(context) == true) ||
+            val popupAllowed = PermissionHelper.isMiuiBackgroundPopupAllowed(context)
+            if (!popupAllowed) {
+                PermissionHelper.notifyBackgroundPopupBlocked(context)
+            }
+            val attempted = (IslandRepository.mediaControlsHandler?.openApp(context) == true) ||
                 PermissionHelper.launchPackage(context, primary.packageName)
+            attempted && popupAllowed
         }
-        is IslandActivity.Timer -> {
-            PermissionHelper.sendPendingIntentBalSafe(context, primary.contentIntent) ||
-                PermissionHelper.launchPackage(context, primary.packageName)
-        }
-        is IslandActivity.ChatNotification -> {
-            PermissionHelper.sendPendingIntentBalSafe(context, primary.contentIntent) ||
-                PermissionHelper.launchPackage(context, primary.packageName)
-        }
+        is IslandActivity.Timer -> openTargetIntentOrPackage(context, primary.packageName, primary.contentIntent)
+        is IslandActivity.ChatNotification -> openTargetIntentOrPackage(context, primary.packageName, primary.contentIntent)
         is IslandActivity.OngoingTask -> {
-            if (PermissionHelper.sendPendingIntentBalSafe(context, primary.contentIntent)) {
+            val popupAllowed = PermissionHelper.isMiuiBackgroundPopupAllowed(context)
+            if (!popupAllowed) {
+                PermissionHelper.notifyBackgroundPopupBlocked(context)
+            }
+            val attempted = if (PermissionHelper.sendPendingIntentBalSafe(context, primary.contentIntent)) {
                 true
             } else if (primary.isHotspot) {
                 PermissionHelper.openTetherSettings(context)
@@ -1783,10 +1888,10 @@ private fun openPrimarySourceApp(context: android.content.Context, primary: Isla
             } else {
                 PermissionHelper.launchPackage(context, primary.packageName)
             }
+            attempted && popupAllowed
         }
         else -> false
     }
-    return attempted && popupAllowed
 }
 
 private data class IdleEyeMotion(
@@ -1908,14 +2013,19 @@ private fun IdleEyeCanvas(
 private fun ExpandedIdleCard(
     showIdleEyes: Boolean,
     shortcutPackages: List<String>,
+    historyItems: List<NotificationHistoryEntry>,
+    activeTab: Int,
+    onTabChange: (Int) -> Unit,
+    maskLockedChat: Boolean,
     isPickerOpen: Boolean,
     onPickerToggle: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val cyan = Color(0xFF38BDF8)
-    val eyeMotion = rememberIdleEyeMotion(enabled = showIdleEyes && !isPickerOpen)
+    val emerald = Color(0xFF34D399)
+    val eyeMotion = rememberIdleEyeMotion(enabled = showIdleEyes && !isPickerOpen && activeTab == 0)
 
-    var isEditMode by remember(isPickerOpen) { mutableStateOf(false) }
+    var isEditMode by remember(isPickerOpen, activeTab) { mutableStateOf(false) }
     var resolvedShortcuts by remember { mutableStateOf<List<ShortcutAppInfo>>(emptyList()) }
     var allInstalledApps by remember { mutableStateOf<List<ShortcutAppInfo>>(emptyList()) }
     var loadingApps by remember { mutableStateOf(false) }
@@ -1943,132 +2053,138 @@ private fun ExpandedIdleCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Box(
                     modifier = Modifier
-                        .height(28.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(13.dp))
                         .background(Color.White.copy(alpha = 0.08f))
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (showIdleEyes && !isPickerOpen) {
+                    if (showIdleEyes && !isPickerOpen && activeTab == 0) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            IdleEyeCanvas(motion = eyeMotion, size = 12.dp)
-                            IdleEyeCanvas(motion = eyeMotion, size = 12.dp)
+                            IdleEyeCanvas(motion = eyeMotion, size = 11.dp)
+                            IdleEyeCanvas(motion = eyeMotion, size = 11.dp)
                         }
                     } else {
                         Icon(
-                            imageVector = Icons.Rounded.Apps,
+                            imageVector = if (activeTab == 1 && !isPickerOpen) Icons.Rounded.History else Icons.Rounded.Apps,
                             contentDescription = null,
-                            tint = cyan,
-                            modifier = Modifier.size(15.dp)
+                            tint = if (activeTab == 1 && !isPickerOpen) emerald else cyan,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
-                Column {
+
+                if (isPickerOpen) {
                     Text(
-                        text = if (isPickerOpen) "Pilih Aplikasi Shortcut" else "Pintasan Cepat",
+                        text = "Pilih Aplikasi (${shortcutPackages.size})",
                         color = Color.White,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = if (isPickerOpen) {
-                            "${shortcutPackages.size} aplikasi dipilih"
-                        } else {
-                            "${resolvedShortcuts.size} shortcut • tahan ikon untuk hapus"
-                        },
-                        color = Color.White.copy(alpha = 0.62f),
-                        fontSize = 10.sp,
-                        maxLines = 1
-                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.07f))
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HubTabChip(
+                            label = "Shortcut",
+                            selected = activeTab == 0,
+                            accent = cyan,
+                            onClick = { onTabChange(0) }
+                        )
+                        HubTabChip(
+                            label = "Riwayat (${historyItems.size})",
+                            selected = activeTab == 1,
+                            accent = emerald,
+                            onClick = { onTabChange(1) }
+                        )
+                    }
                 }
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (isPickerOpen) {
                     FilledTonalButton(
                         onClick = { onPickerToggle(false) },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = Color(0xFF34D399).copy(alpha = 0.24f),
-                            contentColor = Color(0xFF34D399)
+                            containerColor = emerald.copy(alpha = 0.24f),
+                            contentColor = emerald
                         ),
-                        modifier = Modifier.height(28.dp)
+                        modifier = Modifier.height(26.dp)
                     ) {
                         Text("Selesai", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
-                } else {
+                } else if (activeTab == 0) {
                     if (resolvedShortcuts.isNotEmpty()) {
                         Box(
                             modifier = Modifier
-                                .height(26.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(26.dp)
+                                .clip(CircleShape)
                                 .background(
-                                    if (isEditMode) Color(0xFFF43F5E).copy(alpha = 0.24f)
+                                    if (isEditMode) Color(0xFFF43F5E).copy(alpha = 0.26f)
                                     else Color.White.copy(alpha = 0.10f)
                                 )
-                                .clickable { isEditMode = !isEditMode }
-                                .padding(horizontal = 8.dp),
+                                .clickable { isEditMode = !isEditMode },
                             contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isEditMode) Icons.Rounded.Check else Icons.Rounded.Edit,
-                                    contentDescription = null,
-                                    tint = if (isEditMode) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = if (isEditMode) "Selesai" else "Atur",
-                                    color = if (isEditMode) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.85f),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
+                            Icon(
+                                imageVector = if (isEditMode) Icons.Rounded.Check else Icons.Rounded.Edit,
+                                contentDescription = if (isEditMode) "Selesai" else "Atur shortcut",
+                                tint = if (isEditMode) Color(0xFFF43F5E) else Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(13.dp)
+                            )
                         }
                     }
 
                     Box(
                         modifier = Modifier
-                            .height(26.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .size(26.dp)
+                            .clip(CircleShape)
                             .background(cyan.copy(alpha = 0.22f))
-                            .border(1.dp, cyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .border(1.dp, cyan.copy(alpha = 0.45f), CircleShape)
                             .clickable {
                                 isEditMode = false
                                 onPickerToggle(true)
-                            }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Add, "Tambah shortcut", tint = cyan, modifier = Modifier.size(15.dp))
+                    }
+                } else if (historyItems.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .height(24.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .clickable { IslandRepository.clearNotificationHistory() }
                             .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(Icons.Rounded.Add, null, tint = cyan, modifier = Modifier.size(13.dp))
-                            Text("Shortcut", color = cyan, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                        }
+                        Text("Hapus", color = Color.White.copy(alpha = 0.8f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
                 IconButton(
                     onClick = { IslandRepository.setExpanded(false) },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(26.dp)
                 ) {
                     Icon(Icons.Rounded.KeyboardArrowUp, null, tint = Color.White.copy(alpha = 0.7f))
                 }
@@ -2135,7 +2251,7 @@ private fun ExpandedIdleCard(
                                                 .align(Alignment.BottomEnd)
                                                 .size(14.dp)
                                                 .clip(CircleShape)
-                                                .background(Color(0xFF34D399)),
+                                                .background(emerald),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
@@ -2157,6 +2273,75 @@ private fun ExpandedIdleCard(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        } else if (activeTab == 1) {
+            if (maskLockedChat) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Lock, null, tint = emerald, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Riwayat notifikasi disembunyikan di layar kunci",
+                            color = Color.White.copy(alpha = 0.78f),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            } else if (historyItems.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsNone,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.45f),
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Text(
+                            text = "Belum ada riwayat notifikasi masuk",
+                            color = Color.White.copy(alpha = 0.8f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "10 notifikasi terbaru akan otomatis tersimpan di sini",
+                            color = Color.White.copy(alpha = 0.52f),
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(bottom = 4.dp)
+                ) {
+                    items(historyItems, key = { it.id }) { entry ->
+                        NotificationHistoryRow(
+                            entry = entry,
+                            onClick = {
+                                openNotificationHistoryEntry(context, entry)
+                                IslandRepository.setExpanded(false)
+                            }
+                        )
                     }
                 }
             }
@@ -2292,4 +2477,106 @@ private fun ShortcutIconGraphic(app: ShortcutAppInfo, size: Dp) {
             )
         }
     }
+}
+
+@Composable
+private fun HubTabChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) accent.copy(alpha = 0.25f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun NotificationHistoryRow(
+    entry: NotificationHistoryEntry,
+    onClick: () -> Unit
+) {
+    val accent = remember(entry.accentColorArgb) { Color(entry.accentColorArgb) }
+    val timeLabel = remember(entry.timestampMs) {
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(entry.timestampMs))
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AlbumArtThumb(bitmap = entry.icon, accent = accent, size = 32.dp, corner = 10.dp)
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = entry.appName,
+                    color = accent,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Text(
+                    text = " • $timeLabel",
+                    color = Color.White.copy(alpha = 0.50f),
+                    fontSize = 10.sp,
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = entry.senderOrTitle,
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = entry.message,
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Icon(
+            imageVector = Icons.Rounded.OpenInNew,
+            contentDescription = "Buka notifikasi",
+            tint = accent.copy(alpha = 0.85f),
+            modifier = Modifier.size(15.dp)
+        )
+    }
+}
+
+private fun openNotificationHistoryEntry(
+    context: android.content.Context,
+    entry: NotificationHistoryEntry
+): Boolean {
+    if (entry.isDemo) {
+        Toast.makeText(context.applicationContext, "Simulasi notifikasi demo", Toast.LENGTH_SHORT).show()
+        return false
+    }
+    return openTargetIntentOrPackage(context, entry.packageName, entry.contentIntent)
 }
