@@ -2606,7 +2606,10 @@ private fun NotificationHistoryRow(
                     awaitEachGesture {
                         if (isDismissedState) return@awaitEachGesture
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (offsetX.isRunning) offsetX.stop()
+                        var trackedX = offsetX.value
+                        if (offsetX.isRunning) {
+                            scope.launch { offsetX.stop() }
+                        }
                         isPressed = true
                         var totalDx = 0f
                         var totalDy = 0f
@@ -2627,7 +2630,7 @@ private fun NotificationHistoryRow(
                                         handledRelease = true
                                         val ageMs = change.uptimeMillis - prevTimeMs
                                         val effectiveVx = if (ageMs <= 90L) smoothedVx else 0f
-                                        val current = offsetX.value
+                                        val current = trackedX
                                         val targetWidth = rowWidthPx.takeIf { it > 1f }
                                             ?: size.width.toFloat().coerceAtLeast(300f)
                                         val shouldDismiss = kotlin.math.abs(current) >= dismissThresholdPx ||
@@ -2637,6 +2640,7 @@ private fun NotificationHistoryRow(
                                             isDismissedState = true
                                             val exitX = if (current >= 0f) targetWidth else -targetWidth
                                             scope.launch {
+                                                offsetX.snapTo(current)
                                                 offsetX.animateTo(
                                                     targetValue = exitX,
                                                     animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing)
@@ -2645,6 +2649,7 @@ private fun NotificationHistoryRow(
                                             }
                                         } else {
                                             scope.launch {
+                                                offsetX.snapTo(current)
                                                 offsetX.animateTo(
                                                     targetValue = 0f,
                                                     animationSpec = spring(dampingRatio = 0.78f, stiffness = 580f)
@@ -2684,7 +2689,9 @@ private fun NotificationHistoryRow(
                                         isHorizontal = true
                                         isPressed = false
                                         change.consume()
-                                        offsetX.snapTo(offsetX.value + totalDx)
+                                        trackedX += totalDx
+                                        val snapTarget = trackedX
+                                        scope.launch { offsetX.snapTo(snapTarget) }
                                     } else if (kotlin.math.abs(totalDy) > touchSlop &&
                                         kotlin.math.abs(totalDy) > kotlin.math.abs(totalDx) * 1.15f
                                     ) {
@@ -2693,13 +2700,17 @@ private fun NotificationHistoryRow(
                                     }
                                 } else {
                                     change.consume()
-                                    offsetX.snapTo(offsetX.value + delta.x)
+                                    trackedX += delta.x
+                                    val snapTarget = trackedX
+                                    scope.launch { offsetX.snapTo(snapTarget) }
                                 }
                             }
                         } finally {
                             isPressed = false
                             if (isHorizontal && !handledRelease && !isDismissedState) {
+                                val fallbackStart = trackedX
                                 scope.launch {
+                                    offsetX.snapTo(fallbackStart)
                                     offsetX.animateTo(
                                         targetValue = 0f,
                                         animationSpec = spring(dampingRatio = 0.78f, stiffness = 580f)
